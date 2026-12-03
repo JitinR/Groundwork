@@ -122,10 +122,27 @@ CREATE TABLE IF NOT EXISTS project_share_links (
   token_hash  TEXT NOT NULL UNIQUE,
   expires_at  INTEGER NOT NULL,
   revoked_at  INTEGER,
-  created_at  INTEGER NOT NULL
+  created_at  INTEGER NOT NULL,
+  pinned_revision INTEGER,
+  pinned_project TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_project_share_links_project ON project_share_links(project_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS project_share_decisions (
+  link_id      TEXT NOT NULL REFERENCES project_share_links(id) ON DELETE CASCADE,
+  actor_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  actor_name   TEXT NOT NULL,
+  revision     INTEGER NOT NULL CHECK(revision >= 0),
+  decision     TEXT NOT NULL CHECK(decision IN ('approved', 'changes_requested')),
+  decided_at   INTEGER NOT NULL,
+  PRIMARY KEY(link_id, actor_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_share_decisions_actor ON project_share_decisions(actor_id);
+CREATE TRIGGER IF NOT EXISTS immutable_project_share_decision
+  BEFORE UPDATE ON project_share_decisions
+  BEGIN SELECT RAISE(ABORT, 'A recorded review decision cannot be changed'); END;
 
 CREATE TABLE IF NOT EXISTS project_collaboration_events (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -611,6 +628,9 @@ if (!projectCols.includes("organization_id")) {
   raw.exec("ALTER TABLE projects ADD COLUMN organization_id TEXT REFERENCES organizations(id);");
 }
 raw.exec("CREATE INDEX IF NOT EXISTS idx_projects_organization ON projects(organization_id,updated_at DESC);");
+const shareLinkColumns = (raw.prepare("PRAGMA table_info(project_share_links)").all() as { name: string }[]).map((column) => column.name);
+if (!shareLinkColumns.includes("pinned_revision")) raw.exec("ALTER TABLE project_share_links ADD COLUMN pinned_revision INTEGER;");
+if (!shareLinkColumns.includes("pinned_project")) raw.exec("ALTER TABLE project_share_links ADD COLUMN pinned_project TEXT;");
 const flowCols = (raw.prepare("PRAGMA table_info(organization_sso_flows)").all() as { name: string }[]).map((column) => column.name);
 if (!flowCols.includes("linking_user_id")) raw.exec("ALTER TABLE organization_sso_flows ADD COLUMN linking_user_id TEXT REFERENCES users(id) ON DELETE CASCADE;");
 const ssoCols = (raw.prepare("PRAGMA table_info(organization_sso)").all() as { name: string }[]).map((column) => column.name);

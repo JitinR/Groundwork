@@ -1,5 +1,5 @@
-import type { BuildingLevel } from "../types";
-import { createCadObject, type CadCommand, type CadKind } from "./cadModel";
+import type { BuildingLevel, Design, DraftElement } from "../types";
+import { CAD_MAX_SIZE_M, CAD_MIN_SIZE_M, cadLevels, cadObjects, createCadObject, type CadCommand, type CadKind } from "./cadModel";
 import type { CadSystem } from "./cadNetworks";
 
 export type CadView = "top" | "bottom" | "front" | "back" | "left" | "right" | "iso";
@@ -27,4 +27,54 @@ export function starterFrameCommands(level: BuildingLevel, elevation: number): C
     const object = createCadObject(kind, level);
     return { type: "create", object: { ...object, x, z, w, d, h, elevationM: elevation + offset, family: { ...object.family, instanceParameters: { baseOffset: elevation + offset - level.elevation } } } };
   });
+}
+
+export function canCreateMeasuredRoomPlan(design: Design): boolean {
+  return !design.community && !design.infra && cadObjects(design).length === 0;
+}
+
+/** Uses the existing room width and depth as the outside faces of the editable concept. */
+export function measuredRoomPlanCommand(design: Design, levelId: string, elevation: number): CadCommand {
+  if (!canCreateMeasuredRoomPlan(design)) throw new Error("A measured room plan requires an empty room CAD model.");
+  const level = cadLevels(design).find(candidate => candidate.id === levelId);
+  if (!level || !Number.isFinite(elevation)) throw new Error("Choose a valid working level for the measured room plan.");
+  const { widthMm, depthMm, wallHeightMm, wallColor, floorColor } = design.room;
+  const width = widthMm / 1000;
+  const depth = depthMm / 1000;
+  const height = wallHeightMm / 1000;
+  const wallThickness = Math.min(.12, width / 8, depth / 8);
+  if (![width, depth, height, wallThickness].every(value => Number.isFinite(value) && value >= CAD_MIN_SIZE_M && value <= CAD_MAX_SIZE_M)) {
+    throw new Error("Set valid room dimensions in Project modules before creating a measured plan.");
+  }
+  const slabThickness = .15;
+  const innerDepth = depth - 2 * wallThickness;
+  const bayWidth = (width - 3 * wallThickness) / 2;
+  const bayCentre = (width - wallThickness) / 4;
+  const floorPlanPart = (kind: "wall" | "slab", label: string, dimensions: Pick<DraftElement, "w" | "d" | "h">, base: number) => {
+    const object = createCadObject(kind, level);
+    const finish = kind === "wall" ? wallColor : floorColor;
+    return {
+      ...object, ...dimensions, label, elevationM: base,
+      color: /^#[a-fA-F0-9]{6}$/.test(finish) ? finish : object.color,
+      family: { ...object.family, typeParameters: kind === "wall" ? { height } : undefined, instanceParameters: { baseOffset: base - level.elevation } },
+    };
+  };
+  const wall = (label: string, span: number) => floorPlanPart("wall", label, { w: span, d: wallThickness, h: height }, elevation);
+  const opening = (kind: "door" | "window", span: number, offsetM: number): DraftElement["openings"] => {
+    const widthM = kind === "door" ? .9 : 1.2;
+    const heightM = kind === "door" ? 2.1 : 1;
+    const sillM = kind === "door" ? 0 : .9;
+    const edgeClearance = .12;
+    if (span < widthM + 2 * edgeClearance || height < sillM + heightM + edgeClearance) return undefined;
+    return [{ id: crypto.randomUUID(), kind, offsetM, widthM, heightM, sillM }];
+  };
+  const objects = [
+    floorPlanPart("slab", "Room slab", { w: width, d: depth, h: slabThickness }, elevation - slabThickness),
+    { ...wall("North perimeter wall", width), z: -(depth - wallThickness) / 2, openings: opening("window", bayWidth, bayCentre) },
+    { ...wall("South perimeter wall", width), z: (depth - wallThickness) / 2, openings: opening("door", bayWidth, -bayCentre) },
+    { ...wall("East perimeter wall", innerDepth), x: (width - wallThickness) / 2, rotationDeg: 90 },
+    { ...wall("West perimeter wall", innerDepth), x: -(width - wallThickness) / 2, rotationDeg: 90 },
+    { ...wall("Interior partition", innerDepth), rotationDeg: 90, openings: opening("door", innerDepth, 0) },
+  ];
+  return { type: "batch", expectedRevision: design.cad?.revision ?? 0, commands: objects.map(object => ({ type: "create", object })) };
 }

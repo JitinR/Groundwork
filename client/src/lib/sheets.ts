@@ -1,6 +1,6 @@
 import type { Design, InfraDesign, CommunityDesign, DocumentationMetadata, DocumentationSheet, DocumentationView } from "../types";
 import { computeTakeoff, type TakeoffItem } from "./takeoff";
-import { computeInfraTakeoff, INFRA_LABELS, type InfraTakeoffItem } from "./infra";
+import { computeInfraTakeoff, INFRA_LABELS } from "./infra";
 import { amenityFootprint, landMeters, towerMeters } from "./community";
 import { documentationFor, documentationIssues } from "./documentation";
 import { buildDocumentationSchedule, documentationInventory, scheduleCellText, type ScheduleResult } from "./documentationSchedule";
@@ -63,7 +63,7 @@ function titleBlock(page: PdfPage, projectName: string, definition: Documentatio
   text(page, safe(projectName).toUpperCase(), 250, 42, 8, true);
   text(page, `${definition.number}${continuation > 1 ? ` / ${continuation}` : ""} | ${definition.name}`.slice(0, 40), W - 205, 42, 8, true);
   text(page, `${docs.projectNumber} | ${docs.client || "UNASSIGNED CLIENT"} | ${docs.issueDate}${view ? classification.startsWith("CAD SECTION") ? " | CAD SECTION" : classification.startsWith("MODEL PROJECTION") ? " | CAD PROJECTION" : " | SCHEMATIC VIEW" : ""}`.slice(0, 100), margin + 8, 67, 7, true);
-  text(page, docs.status.toUpperCase(), W - 115, 67, 7, true);
+  text(page, docs.status === "issued" ? "ISSUED / REVIEW COPY" : docs.status.toUpperCase(), W - 115, 67, 7, true);
 }
 
 const POINTS_PER_METRE = 1000 * 72 / 25.4;
@@ -125,13 +125,14 @@ function heading(page: PdfPage, value: string) {
 function rows(page: PdfPage, items: { label: string; value: string; basis?: string }[], x: number, y: number, width: number) {
   fill(page, x, y - 14, width, 17, 0.92);
   text(page, "ITEM", x + 5, y - 9, 7, true);
-  text(page, "QTY / VALUE", x + width - 145, y - 9, 7, true);
+  text(page, "BASIS", x + width - 365, y - 9, 7, true);
+  text(page, "QTY / VALUE", x + width - 95, y - 9, 7, true);
   items.forEach((item, index) => {
     const rowY = y - 31 - index * 16;
     line(page, x, rowY - 5, x + width, rowY - 5, 0.82);
     text(page, item.label.slice(0, 48), x + 5, rowY, 7);
-    text(page, item.value.slice(0, 20), x + width - 145, rowY, 7);
-    if (item.basis) text(page, item.basis.slice(0, 58), x + width - 285, rowY, 6);
+    text(page, item.value.slice(0, 20), x + width - 95, rowY, 7);
+    if (item.basis) text(page, item.basis.slice(0, 68), x + width - 365, rowY, 6);
   });
 }
 
@@ -195,8 +196,9 @@ function communityPages(page: PdfPage, design: CommunityDesign, sheet: string) {
   } else {
     text(page, "TYPICAL BUILDING SECTION - SCREENING CUT", 90, 465, 9, true);
     const tower = design.towers[0];
-    const floors = Math.max(1, diagramCount(tower?.floors ?? 1, 300));
-    const floorHeight = tower?.floorHeight ?? 3;
+    if (!tower) { text(page, "No tower has been added for this schematic section.", 90, 430, 9); return; }
+    const floors = Math.max(1, diagramCount(tower.floors, 300));
+    const floorHeight = tower.floorHeight;
     const height = Math.min(310, floors * floorHeight * 45);
     box(page, 180, 105, 190, height, 0.25);
     for (let floor = 1; floor < floors; floor += 1) line(page, 180, 105 + floor * height / floors, 370, 105 + floor * height / floors, 0.65);
@@ -206,6 +208,7 @@ function communityPages(page: PdfPage, design: CommunityDesign, sheet: string) {
   }
 }
 function infraPages(page: PdfPage, infra: InfraDesign, sheet: string) {
+  if (infra.modelReady === false) { text(page, "Infrastructure model has not been generated. Starter geometry is omitted.", 90, 430, 9); return; }
   if (sheet === "plan") {
     text(page, `${INFRA_LABELS[infra.kind]} - CONCEPT PLAN`, 90, 465, 9, true);
     box(page, 90, 145, 560, 260, 0.25);
@@ -239,8 +242,106 @@ function infraPages(page: PdfPage, infra: InfraDesign, sheet: string) {
   }
 }
 
-function buildPages(projectName: string, design: Design): PdfPage[] {
+type QuantityRow = Pick<TakeoffItem, "label" | "qty" | "unit" | "basis">;
+const quantityText = (value: string) => value.replace(/²/g, "2").replace(/³/g, "3").replace(/×/g, "x").replace(/[−–—]/g, "-");
+
+function reviewQuantities(design: Design) {
+  const community = design.community;
+  const infra = design.infra;
+  const records: QuantityRow[] = [];
+  const drafts = cadObjects(design).length;
+  if (drafts) records.push({ label: "Authored CAD objects", qty: drafts, unit: "each", basis: "Count of persisted CAD objects" });
+  if (community) {
+    const land = landMeters(community.land);
+    const hasSiteInput = Boolean(community.location || community.land.width !== 1 || community.land.depth !== 1);
+    if (hasSiteInput) records.push({ label: "Site rectangle input", qty: Number((land.w * land.d).toFixed(2)), unit: "m2", basis: "Stored plot dimensions. Survey area unconfirmed." });
+    if (community.towers.length) records.push({ label: "Towers", qty: community.towers.length, unit: "each", basis: "Count of persisted parametric tower records" });
+    if (community.amenities.length) records.push({ label: "Amenities", qty: community.amenities.length, unit: "each", basis: "Count of persisted amenity records" });
+    if (community.parking.mode === "surface") records.push({ label: "Surface parking target", qty: community.parking.surfaceBays, unit: "bays", basis: "Entered count. Individual bay geometry unconfirmed." });
+    const hasEstimateInputs = hasSiteInput || community.towers.length || community.amenities.length || community.parking.mode !== "none";
+    const estimates = hasEstimateInputs ? computeTakeoff(community).items.filter(item => item.qty !== 0 && item.group !== "Schedules" && item.key !== "bays") : [];
+    const basement = community.parking.mode === "underground" ? community.parking.underground : undefined;
+    const warning = basement && !(Number(basement.parkingWidthM) > 0 && Number(basement.parkingLengthM) > 0)
+      ? "Basement estimates use a fallback footprint. Enter the pit width and length and verify the quantities."
+      : community.parking.mode === "underground" && !basement ? "Underground parking has no stored basement inputs. Enter the pit dimensions and levels before estimating quantities." : "";
+    return { records, estimates, summary: "Counts and stored inputs. Modeled material quantities are unconfirmed.", warning };
+  }
+  if (infra) {
+    for (const facility of infra.facilities ?? []) records.push({ label: facility.kind, qty: facility.count, unit: "each", basis: "Stored facility schedule" });
+    const generated = infra.modelReady !== false;
+    const estimates = generated ? computeInfraTakeoff(infra).items.filter(item => item.qty !== 0 && item.group !== "Facilities" && item.group !== "Schedules") : [];
+    return { records, estimates, summary: "Counts and stored facility inputs.", warning: "" };
+  }
+  records.push(...design.furniture.map(item => ({ label: item.name, qty: 1, unit: "nos", basis: "Stored catalog item" })));
+  const summary = drafts ? "Counts of persisted records. Material quantities are unconfirmed." : `Room ${design.room.widthMm / 1000} x ${design.room.depthMm / 1000} m | stored room envelope`;
+  return { records, estimates: [], summary, warning: "" };
+}
+
+/** The same bound views and validated layouts drive both preflight and PDF rendering. */
+function prepareSheets(design: Design) {
   const docs = documentationFor(design);
+  const authoredCad = cadObjects(design).length;
+  const sheets: DocumentationSheet[] = docs.sheets.length ? docs.sheets : [{ id: "empty-sheet-index", number: "G-001", name: "Documentation index", viewIds: [] }];
+  // Older or imported documents can use custom IDs with the original special sheet numbers.
+  const legacySheetIds = new Map([["G-001", "sheet-cover"], ["Q-501", "sheet-boq"], ["S-401", "sheet-schedule"]]);
+  const specialSheetIds = new Set(legacySheetIds.values());
+  const sheetIds = new Set(sheets.map(sheet => sheet.id));
+  const viewsById = new Map<string, DocumentationView>();
+  for (const view of docs.views) if (!viewsById.has(view.id)) viewsById.set(view.id, view);
+  const layouts = new Map<string, CadViewLayout>();
+  const failures = new Map<string, string>();
+  const warnings = new Set<string>();
+  const sections = sheets.map(sheet => {
+    const legacyId = legacySheetIds.get(sheet.number);
+    const kind = legacyId && !specialSheetIds.has(sheet.id) && !sheetIds.has(legacyId) ? legacyId : sheet.id;
+    const views = sheet.viewIds.map(id => viewsById.get(id)).filter((view): view is DocumentationView => Boolean(view));
+    if (kind !== "sheet-cover" && kind !== "sheet-boq") for (const view of views) {
+      if (!view.visible || view.kind === "schedule") continue;
+      if (view.kind === "section" && !view.section) {
+        warnings.add(`${sheet.number} / ${view.name} has no vertical section cut plane. Define the axis, offset and look direction.`);
+        continue;
+      }
+      if (!authoredCad && view.kind === "section") warnings.add(`${sheet.number} / ${view.name} has a cut plane and no authored CAD objects to cut.`);
+      if (!authoredCad || !["plan", "elevation", "section"].includes(view.kind)) continue;
+      if (!layouts.has(view.id) && !failures.has(view.id)) {
+        try { layouts.set(view.id, cadViewLayout(design, view)); }
+        catch (error) {
+          const message = error instanceof Error ? error.message : "The CAD projection could not be prepared.";
+          failures.set(view.id, `Cannot prepare ${view.name} on sheet ${sheet.number}. ${message}`);
+        }
+      }
+      const projection = layouts.get(view.id)?.projection;
+      if (!projection) continue;
+      if (projection.excludedObjectIds.length) warnings.add(`${sheet.number} / ${view.name} omits ${projection.excludedObjectIds.length} unsupported CAD object(s). See the projection notes for details.`);
+      if (projection.hiddenObjectIds.length || projection.outOfScopeObjectIds.length) warnings.add(`${sheet.number} / ${view.name} has ${projection.hiddenObjectIds.length} hidden object(s) and ${projection.outOfScopeObjectIds.length} outside the selected level.`);
+      if (!projection.bounds) warnings.add(`${sheet.number} / ${view.name} has no visible authored geometry ${view.kind === "section" ? "intersecting the selected cut and level" : "within the drawing scope"}.`);
+    }
+    return { sheet, kind, views };
+  });
+
+  const community = design.community;
+  const infra = design.infra;
+  const drawingOmissions: string[] = [];
+  const savedFurniture = design.furniture.length || community?.interiors.some(room => room.furniture?.length);
+  if (savedFurniture || design.curtains?.enabled) drawingOmissions.push("furniture/curtains");
+  if (community?.interiors.length) drawingOmissions.push("room plans");
+  if (community?.towers.length || community?.amenities.length || community?.exteriors.length) drawingOmissions.push("generated site/building forms");
+  if (community && (community.location || community.land.width !== 1 || community.land.depth !== 1)) drawingOmissions.push("site boundary");
+  if (community && community.parking.mode !== "none") drawingOmissions.push("parking layouts");
+  if (infra && (infra.modelReady !== false || infra.facilities?.length)) drawingOmissions.push("generated infrastructure and site facilities");
+  if (community?.terrain?.samples?.length || infra?.terrain?.samples?.length) drawingOmissions.push("survey terrain");
+  if (design.mep?.elements.length || community?.mep?.elements.length || infra?.mep?.elements.length || community?.interiors.some(room => room.mep?.elements.length) || design.cadNetworks?.equipment.length) drawingOmissions.push("MEP/network geometry");
+  if (layouts.size && drawingOmissions.length) warnings.add(`CAD drawing scope omits saved ${drawingOmissions.join(", ")}. Review those classes separately.`);
+  if (infra?.modelReady === false) warnings.add("Infrastructure model has not been generated. Starter geometry and quantities are omitted.");
+
+  const takeoff = sections.some(section => section.kind === "sheet-boq") ? reviewQuantities(design) : undefined;
+  if (takeoff?.estimates.length) warnings.add("The quantity sheet separates stored model records from planning estimates. Review the estimate inputs and allowance factors before relying on them.");
+  if (takeoff?.warning) warnings.add(takeoff.warning);
+  return { docs, sections, layouts, takeoff, warnings: [...warnings], errors: [...failures.values()] };
+}
+
+function buildPages(projectName: string, design: Design, preparation: ReturnType<typeof prepareSheets>): PdfPage[] {
+  const { docs, sections, layouts, takeoff, warnings: preflightWarnings } = preparation;
   const compliance = validateDesign(design);
   const pages: PdfPage[] = [];
   const budget = { bytes: 0 };
@@ -310,39 +411,34 @@ function buildPages(projectName: string, design: Design): PdfPage[] {
       if (result.warnings.length) listPages(sheet, `${schedule.name} - schedule notes`, result.warnings);
     }
   };
-  const communityTakeoff = community ? computeTakeoff(community) : undefined;
-  const infraTakeoff = infra ? computeInfraTakeoff(infra) : undefined;
-  const takeoff: { items: (TakeoffItem | InfraTakeoffItem)[]; summary: string[] } = communityTakeoff
-    ? { items: communityTakeoff.items, summary: [`Site ${communityTakeoff.summary.siteAreaM2} m2`, `Built-up ${communityTakeoff.summary.builtUpM2} m2`, `Concrete ${communityTakeoff.summary.concreteM3} m3`, `Steel ${communityTakeoff.summary.steelT} t`] }
-    : infraTakeoff ? { items: infraTakeoff.items, summary: infraTakeoff.summary.map(s => `${s.label}: ${s.value}`) }
-    : { items: design.furniture.map(f => ({ key: f.id, group: "Furniture", label: f.name, qty: 1, unit: "nos", basis: "Stored catalog item" })), summary: [`Room ${design.room.widthMm / 1000} x ${design.room.depthMm / 1000} m`] };
-  const sheets: DocumentationSheet[] = docs.sheets.length ? docs.sheets : [{ id: "empty-sheet-index", number: "G-001", name: "Documentation index", viewIds: [] }];
-  // Older or imported documents can use custom IDs with the original special sheet numbers.
-  const legacySheetIds = new Map([["G-001", "sheet-cover"], ["Q-501", "sheet-boq"], ["S-401", "sheet-schedule"]]);
-  const specialSheetIds = new Set(legacySheetIds.values());
-  const sheetIds = new Set(sheets.map(sheet => sheet.id));
-  for (const sheet of sheets) {
-    const legacyId = legacySheetIds.get(sheet.number);
-    const sheetKind = legacyId && !specialSheetIds.has(sheet.id) && !sheetIds.has(legacyId) ? legacyId : sheet.id;
+  const firstSheet = sections[0].sheet;
+  const quantityRows = (sheet: DocumentationSheet, title: string, items: QuantityRow[], summary: string, warning?: string) => {
+    for (let start = 0; start < Math.max(items.length, 1); start += 18) {
+      const p = page(sheet, title);
+      text(p, summary, 70, 465, 8, true);
+      if (warning) text(p, warning, 70, 450, 8);
+      if (items.length) rows(p, items.slice(start, start + 18).map(item => ({ label: quantityText(item.label), value: `${item.qty} ${quantityText(item.unit)}`, basis: quantityText(item.basis) })), 70, 435, 650);
+      else text(p, "No stored occurrence counts or measured geometry inputs on this sheet.", 70, 430, 8);
+    }
+  };
+  for (const { sheet, kind: sheetKind, views } of sections) {
     if (sheetKind === "sheet-cover") {
       const p = page(sheet);
       text(p, safe(projectName).toUpperCase().slice(0, 40), 90, 385, 25, true); text(p, "SCHEMATIC REVIEW SET - NOT FOR CONSTRUCTION", 90, 355, 13);
-      text(p, `${docs.status.toUpperCase()} | ${docs.views.filter(view => view.visible).length} visible views | ${docs.schedules.length} schedules`, 90, 320, 9);
+      text(p, `RECORDED ${docs.status.toUpperCase()} STATUS | ${docs.views.filter(view => view.visible).length} visible views | ${docs.schedules.length} schedules`, 90, 320, 9);
       text(p, "CAD drawing pages state their physical scale or NTS. Print at 100% and check the scale bar.", 90, 290, 8);
       text(p, "Legacy illustrations, notes and schedules are not to scale. Sections require an explicitly defined cut plane.", 90, 256, 8);
       text(p, "Live schedules include stored occurrences; envelope areas and volumes are approximate.", 90, 272, 8);
       text(p, `SCREENING PROFILE: ${compliance.profile.name}`, 90, 240, 8, true);
+      if (preflightWarnings.length) text(p, `REVIEW PDF PREFLIGHT | ${preflightWarnings.length} finding(s). See the preflight pages.`, 90, 224, 8, true);
       listPages(sheet, "Sheet index", docs.sheets.map(item => `${item.number} ${item.name} | ${item.viewIds.length} bound view(s)`));
       if (docs.revisions.length) listPages(sheet, "Project revision history", docs.revisions.map(revision => `${revision.number} | ${revision.date} | ${revision.author} | ${revision.description}`));
       notes(sheet);
-    } else if (sheetKind === "sheet-boq") {
-      for (let start = 0; start < Math.max(takeoff.items.length, 1); start += 18) {
-        const p = page(sheet); text(p, takeoff.summary.join(" | ").slice(0, 125), 70, 465, 8, true);
-        rows(p, takeoff.items.slice(start, start + 18).map(item => ({ label: item.label, value: `${item.qty} ${item.unit}`, basis: item.basis })), 70, 435, 650);
-      }
+    } else if (sheetKind === "sheet-boq" && takeoff) {
+      quantityRows(sheet, "Stored quantities and model inputs", takeoff.records, takeoff.summary);
+      if (takeoff.estimates.length) quantityRows(sheet, "Planning estimates - unconfirmed", takeoff.estimates, "Formula-based allowances. Confirm the input geometry and factors before using these quantities.", takeoff.warning);
       notes(sheet);
     } else {
-      const views = sheet.viewIds.map(id => docs.views.find(view => view.id === id)).filter((view): view is DocumentationView => Boolean(view));
       if (!views.length && sheetKind !== "sheet-schedule") { const p = page(sheet); text(p, "No model view is bound to this sheet.", 90, 430, 9); notes(sheet); }
       for (const view of views) {
         if (view.kind === "schedule") {
@@ -351,7 +447,7 @@ function buildPages(projectName: string, design: Design): PdfPage[] {
           else text(p, `VIEW HIDDEN: ${view.name}`, 90, 430, 9);
           continue;
         }
-        const layout = view.visible && authoredCad && (view.kind === "plan" || view.kind === "elevation" || view.kind === "section" && view.section) ? cadViewLayout(design, view) : undefined;
+        const layout = view.visible ? layouts.get(view.id) : undefined;
         const p = page(sheet, view.name, view, layout);
         if (layout) {
           renderCadView(p, layout);
@@ -386,9 +482,10 @@ function buildPages(projectName: string, design: Design): PdfPage[] {
     }
     if (sheet.scheduleIds !== undefined || sheetKind === "sheet-schedule" || sheet.viewIds.some(id => docs.views.find(view => view.id === id)?.kind === "schedule" && docs.views.find(view => view.id === id)?.visible)) liveSchedules(sheet);
   }
-  const issues = documentationIssues(design); if (issues.length) listPages(sheets[0], "Documentation binding warnings", issues);
+  if (preflightWarnings.length) listPages(firstSheet, "Review PDF preflight", preflightWarnings);
+  const issues = documentationIssues(design); if (issues.length) listPages(firstSheet, "Documentation binding warnings", issues);
   const provenance = engineeringExchangeProvenance(design.engineeringBasis), basis = provenance.designBasis;
-  listPages(sheets[0], "Engineering design declaration", [
+  listPages(firstSheet, "Engineering design declaration", [
     provenance.scope,
     "National-code compliance: not assessed. Calculation and exchange verification: unverified. This declaration does not approve the drawing or engineering design.",
     ...(basis ? [`Country: ${basis.countryCode || "undeclared"} | Region: ${basis.region} | Authority: ${basis.authority}`,
@@ -402,9 +499,25 @@ function buildPages(projectName: string, design: Design): PdfPage[] {
   return pages;
 }
 
+/** Prepare the current sheet set once for preview and download. */
+export function prepareReviewSheetPdf(design: Design) {
+  const preparation = prepareSheets(design);
+  return {
+    warnings: preparation.warnings,
+    errors: preparation.errors,
+    build(projectName: string) {
+      if (preparation.errors.length) throw new Error(preparation.errors.join("\n"));
+      return serializePages(buildPages(projectName || "Untitled project", design, preparation));
+    },
+  };
+}
+
 /** Build a self-contained vector PDF in the browser with no server renderer. */
 export function buildSheetPdf(projectName: string, design: Design): Uint8Array<ArrayBuffer> {
-  const pages = buildPages(projectName || "Untitled project", design);
+  return prepareReviewSheetPdf(design).build(projectName);
+}
+
+function serializePages(pages: PdfPage[]): Uint8Array<ArrayBuffer> {
   const objects: string[] = [];
   const add = (value: string) => { objects.push(value); return objects.length; };
   const font = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");

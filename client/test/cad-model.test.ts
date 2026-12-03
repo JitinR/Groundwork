@@ -4,7 +4,8 @@ import { defaultDesign, type CadAnalysisRecord, type Design, type DraftElement }
 import { CAD_MIN_SIZE_M, axisDragParameter, cadGeometryFingerprint, cadKind, cadLevels, cadObjects, cadQuantities, createCadObject, executeCadCommand, localCadAxis, resizeDraft, resolveCadSnap, setCadObjects } from "../src/lib/cadModel";
 import { resolveDraft } from "../src/lib/parametric";
 import { addCadNetworkElement, cadMep as networkMep } from "../src/lib/cadNetworks";
-import { workingPlaneElevation, systemForDiscipline, systemsForDiscipline, starterFrameCommands } from "../src/lib/cadWorkspaceContext";
+import { canCreateMeasuredRoomPlan, measuredRoomPlanCommand, workingPlaneElevation, systemForDiscipline, systemsForDiscipline, starterFrameCommands } from "../src/lib/cadWorkspaceContext";
+import { defaultCommunity } from "../src/lib/community";
 
 test("working plane follows nonzero and changed levels without retaining another floor's offset", () => {
   const floor = { id: "first", name: "First floor", elevation: 10, floorHeight: 3 };
@@ -46,6 +47,69 @@ const close = (actual: number, expected: number, tolerance = 1e-9) => assert.ok(
 const project = (...objects: DraftElement[]): Design => ({ ...defaultDesign(), drafts: objects });
 const column = () => ({ ...createCadObject("column"), x: 3, z: -2, w: .4, d: .6, h: 3 });
 const analysis = (object: DraftElement, revision = 0): CadAnalysisRecord => ({ id: "member-test", sourceObjectIds: [object.id], sourceRevision: revision, status: "current", method: "explicit elastic member", units: "m,N,Pa", inputs: { E: 2e11 }, assumptions: ["Explicit fixed support"], designBasis: "Authored synthetic test" });
+
+test("a measured starter creates exact, editable geometry on one level and undoes as one command", () => {
+  const floor = { id: "upper", name: "Upper floor", elevation: 10, floorHeight: 3.4 };
+  const legacy = defaultDesign();
+  const before: Design = {
+    ...legacy,
+    room: { ...legacy.room, widthMm: 9144, depthMm: 7620, wallHeightMm: 2550 },
+    furniture: [{ id: "existing-sofa", name: "Sofa", type: "sofa", x: 1000, z: 200, scale: 1, rotationDeg: 0, color: "#887766" }],
+    cad: { version: 1, revision: 4, levels: [floor] },
+  };
+  assert.equal(canCreateMeasuredRoomPlan(before), true);
+  const command = measuredRoomPlanCommand(before, floor.id, 10.25);
+  const plan = executeCadCommand(before, command);
+  const parts = cadObjects(plan);
+  assert.equal(plan.cad?.revision, 5);
+  assert.equal(parts.length, 6);
+  assert.equal(cadObjects(before).length, 0);
+  assert.equal(plan.room, before.room);
+  assert.equal(plan.furniture, before.furniture);
+  assert.ok(parts.every(part => part.family?.levelId === floor.id && !part.locked));
+  const slab = parts.find(part => part.kind === "slab")!;
+  const slabSize = resolveDraft(slab, [floor]);
+  close(slabSize.width, 9.144); close(slabSize.depth, 7.62);
+  close(slabSize.elevation + slabSize.height, 10.25);
+  const walls = parts.filter(part => part.kind === "wall");
+  for (const wall of walls) {
+    const dimensions = resolveDraft(wall, [floor]);
+    close(dimensions.height, 2.55);
+    close(dimensions.elevation, 10.25);
+  }
+  const north = walls.find(part => part.label === "North perimeter wall")!;
+  const south = walls.find(part => part.label === "South perimeter wall")!;
+  const east = walls.find(part => part.label === "East perimeter wall")!;
+  const partition = walls.find(part => part.label === "Interior partition")!;
+  close(north.z - north.d / 2, -7.62 / 2);
+  close(south.z + south.d / 2, 7.62 / 2);
+  close(east.x + east.d / 2, 9.144 / 2);
+  close(east.w, 7.62 - north.d - south.d);
+  assert.equal(north.openings?.[0].kind, "window");
+  assert.equal(south.openings?.[0].kind, "door");
+  assert.equal(partition.openings?.[0].kind, "door");
+  const amended = executeCadCommand(plan, { type: "modify", id: partition.id, patch: { x: .3 } });
+  assert.equal(cadObjects(amended).find(part => part.id === partition.id)?.x, .3);
+  const restored = executeCadCommand(plan, { type: "replace", next: before });
+  assert.equal(restored.cad?.revision, 6);
+  assert.equal(cadObjects(restored).length, 0);
+  assert.deepEqual(restored.room, before.room);
+  assert.deepEqual(restored.furniture, before.furniture);
+  assert.throws(() => executeCadCommand(plan, command), /revision conflict/);
+});
+
+test("measured starters preserve other project models and omit openings that do not fit", () => {
+  const room = defaultDesign();
+  assert.equal(canCreateMeasuredRoomPlan({ ...room, community: defaultCommunity("residential") }), false);
+  assert.throws(() => measuredRoomPlanCommand(project(column()), cadLevels(room)[0].id, 0), /empty room CAD model/);
+  assert.throws(() => measuredRoomPlanCommand(room, "missing", 0), /valid working level/);
+  room.room = { ...room.room, widthMm: 1000, depthMm: 1000, wallHeightMm: 1800 };
+  const plan = executeCadCommand(room, measuredRoomPlanCommand(room, cadLevels(room)[0].id, 0));
+  assert.equal(cadObjects(plan).length, 6);
+  assert.deepEqual(cadObjects(plan).flatMap(part => part.openings ?? []), []);
+  room.room.widthMm = 0;
+  assert.throws(() => measuredRoomPlanCommand(room, cadLevels(room)[0].id, 0), /valid room dimensions/);
+});
 
 test("CAD collections reuse existing project drafts and leave legacy document data intact", () => {
   const object = column(), design = project(object);

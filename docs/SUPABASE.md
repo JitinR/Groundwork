@@ -43,6 +43,11 @@ The versioned SQL lives in `server/supabase/migrations/`. Migration execution is
 explicit; web startup checks the schema version without running administrator DDL.
 The Supabase integration can also apply the same migration to an empty project.
 
+Apply the pinned-review migration before deploying a build that creates
+revision-pinned links. It adds encrypted snapshots to the existing share records
+and a private decision table. The application runtime can read and record
+decisions. Existing links retain their live-view behavior until expiry or revocation.
+
 Before importing, stop every old backend/worker that could write the SQLite
 database. Preserve a verified snapshot of the original database and its matching
 `MASTER_KEY`/`PREVIOUS_MASTER_KEY`. Keep the original key on the new backend:

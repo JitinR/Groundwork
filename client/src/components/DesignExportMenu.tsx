@@ -1,12 +1,13 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Badge, Button, Input, Modal, Select } from "./ui";
 import { useToast } from "./Toast";
-import { download, downloadBlob } from "../lib/download";
+import { download, downloadBlob, zipFiles } from "../lib/download";
 import type { Design, DocumentationAnnotation, DocumentationRevision, DocumentationSchedule, DocumentationSheet, DocumentationView } from "../types";
 import { documentationFor, documentationIssues } from "../lib/documentation";
 import { buildDocumentationSchedule, documentationInventory, documentationScheduleCsv, SCHEDULE_FIELDS, scheduleCellText } from "../lib/documentationSchedule";
-import { getCadExchangeStatus } from "../api";
+import { getCadExchangeStatus, getProject } from "../api";
+import { useAuth } from "../auth";
 import { dwgExportReadiness, observeCadExportReadiness, type CadExportReadiness } from "../lib/exportReadiness";
 import { COMPLIANCE_PROFILES, validateDesign } from "../lib/compliance";
 import { buildIfcStep, inspectGroundworkIfcSources, validateIfcProfile, validateIfcRoundTrip, type IfcValidationReport } from "../lib/bim";
@@ -14,14 +15,36 @@ import { buildBcfZip } from "../lib/bcf";
 import { technicalGraphicsSettings } from "../lib/technicalGraphics";
 import { engineeringExchangeProvenance } from "../lib/exchangeProvenance";
 import { cadLevels, cadObjects } from "../lib/cadModel";
+import { prepareReviewSheetPdf } from "../lib/sheets";
+import { buildDxf, dxfExportScope } from "../lib/dxf";
 
-export function DesignExportMenu({ design, projectName, onChange }: { design: Design; projectName?: string; onChange?: (design: Design) => void }) {
+export function DesignExportMenu({ design, projectName, savedRevision, onChange }: { design: Design; projectName?: string; savedRevision?: number; onChange?: (design: Design) => void }) {
   const { id: projectId } = useParams<{ id: string }>();
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
+  const [packaging, setPackaging] = useState(false);
+  const packageRequest = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setPackaging(false);
+    return () => {
+      packageRequest.current?.abort();
+      packageRequest.current = null;
+    };
+  }, [projectId, user?.id]);
+  const [dxfLevelId, setDxfLevelId] = useState("");
   const [cadStatus, setCadStatus] = useState<CadExportReadiness>({ status: "loading" });
   const [capabilityAttempt, setCapabilityAttempt] = useState(0);
+  const pdfPreflightId = useId();
+  const pdfPreflight = useMemo(() => {
+    if (!open) return null;
+    try { return prepareReviewSheetPdf(design); }
+    catch (error) { return { build: null, warnings: [], errors: [error instanceof Error ? error.message : "The PDF preflight failed."] }; }
+  }, [open, design]);
   const docs = documentationFor(design);
   const compliance = validateDesign(design);
+  const dxfScope = useMemo(() => open ? dxfExportScope(design) : undefined, [open, design]);
+  const dxfLevel = dxfScope && dxfScope.levels.length > 1 ? dxfScope.levels.find(level => level.id === dxfLevelId && level.objectCount) : undefined;
+  const dxfWarnings = useMemo(() => dxfLevel ? dxfExportScope(design, { levelId: dxfLevel.id }).warnings : dxfScope?.warnings, [design, dxfLevel, dxfScope]);
   const ifcBuild = useMemo(() => {
     if (!open) return { step: "", error: "" };
     try { return { step: buildIfcStep(design), error: "" }; }
@@ -56,8 +79,8 @@ export function DesignExportMenu({ design, projectName, onChange }: { design: De
   const exportFile = async (format: "dxf" | "ifc") => {
     try {
     if (format === "dxf") {
-      const { buildDxf } = await import("../lib/dxf");
-      download(`${stem}.dxf`, buildDxf(design), "application/dxf");
+      const suffix = dxfLevel ? "-" + dxfLevel.layerPrefix.slice(0, -1).toLowerCase().replace(/_/g, "-") : "";
+      download(`${stem}${suffix}.dxf`, buildDxf(design, { levelId: dxfLevel?.id }), "application/dxf");
     } else {
       if (!ifcReport.valid) {
         toast.push({ title: "IFC export blocked", description: "Resolve IFC validation errors before downloading the model.", tone: "error" });
@@ -71,15 +94,39 @@ export function DesignExportMenu({ design, projectName, onChange }: { design: De
       toast.push({ title: `${format.toUpperCase()} export failed`, description: error instanceof Error ? error.message : "Could not export this design.", tone: "error" });
     }
   };
-  const exportSheets = async () => {
+  const exportSheets = () => {
+    if (!pdfPreflight?.build || pdfPreflight.errors.length) return;
     try {
-    const { buildSheetPdf } = await import("../lib/sheets");
-    const blob = new Blob([buildSheetPdf(projectName || "Untitled project", design)], { type: "application/pdf" });
-    downloadBlob(`${stem}-review-sheets.pdf`, blob);
-    toast.push({ title: "Review PDF downloaded", description: "CAD plan/elevation/section pages declare scale or NTS; print at 100% and check the scale bar. Not for construction.", tone: "success" });
-    setOpen(false);
+      const blob = new Blob([pdfPreflight.build(projectName || "Untitled project")], { type: "application/pdf" });
+      downloadBlob(`${stem}-review-sheets.pdf`, blob);
+      toast.push({ title: "Review PDF downloaded", description: "Use 100% print scale and check the scale bar on measured drawings.", tone: "success" });
+      setOpen(false);
     } catch (error) {
       toast.push({ title: "PDF export failed", description: error instanceof Error ? error.message : "Could not export the selected sheets.", tone: "error" });
+    }
+  };
+  const exportSavedReview = async () => {
+    if (!projectId || !user || savedRevision === undefined || packageRequest.current) return;
+    const request = new AbortController();
+    packageRequest.current = request;
+    setPackaging(true);
+    try {
+      const project = await getProject(projectId, user.id, request.signal);
+      if (project.revision !== savedRevision) throw new Error("The saved revision changed. Reload the project and try again.");
+      const { buildSavedReviewPackage } = await import("../lib/reviewPackage");
+      const savedStem = project.name.trim().replace(/[^\w-]+/g, "-").toLowerCase() || "design";
+      const entries = await buildSavedReviewPackage(project, savedStem);
+      const archive = await zipFiles(entries);
+      if (request.signal.aborted) return;
+      downloadBlob(`${savedStem}-revision-${savedRevision}-review.zip`, archive);
+      toast.push({ title: "Review package downloaded", description: `Includes PDF, DXF and file checksums for revision ${savedRevision}.`, tone: "success" });
+    } catch (error) {
+      if (!request.signal.aborted) toast.push({ title: "Review package failed", description: error instanceof Error ? error.message : "Could not create the package.", tone: "error" });
+    } finally {
+      if (packageRequest.current === request) {
+        packageRequest.current = null;
+        setPackaging(false);
+      }
     }
   };
   const exportBcf = async () => {
@@ -91,7 +138,7 @@ export function DesignExportMenu({ design, projectName, onChange }: { design: De
   return (
     <>
       <Button variant="secondary" size="sm" onClick={() => setOpen(true)} aria-label="Open documentation and export options">Docs / exports</Button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Documentation and exchange exports" wide>
+      <Modal open={open} onClose={() => { if (!packaging) setOpen(false); }} title="Documentation and exchange exports" wide>
         <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200">
           <p className="font-semibold">Review outputs · each drawing declares its scale · not for construction</p>
           <p className="mt-1">Authored CAD top/elevation projections and explicitly defined vertical section cuts use physical 1:n scale, or explicit NTS. Oversized scaled drawings are blocked instead of shrunk. Paper is US Letter landscape (279.4 × 215.9 mm); print at 100% and check the scale bar. Elevations show projected edges without hidden-line removal; sections show intersected solids at the declared plane. Legacy room/site illustrations remain schematic and not to scale; generated site, furniture and MEP geometry are outside the CAD drawing scope. Verify exchange dimensions and fidelity in your authoring tools.</p>
@@ -166,6 +213,21 @@ export function DesignExportMenu({ design, projectName, onChange }: { design: De
            </div>
         </div>
         <div className="grid gap-2 sm:grid-cols-2">
+          {dxfScope && <section className="rounded-xl border border-slate-700 bg-slate-950/40 p-3 text-xs text-slate-400 sm:col-span-2" aria-label="DXF scope">
+            <p className="font-semibold text-slate-200">DXF plan scope</p>
+            {dxfScope.levels.length > 1 && <>
+              <div className="mt-2">
+                <Select label="Levels to export" value={dxfLevel?.id ?? ""} onChange={event => setDxfLevelId(event.target.value)}>
+                  <option value="">All levels and available context</option>
+                  {dxfScope.levels.filter(level => level.objectCount).map(level => <option key={level.id} value={level.id}>{level.name} ({level.elevationM} m)</option>)}
+                </Select>
+              </div>
+              <ul className="mt-2 space-y-1">
+                {(dxfLevel ? [dxfLevel] : dxfScope.levels.filter(level => level.objectCount)).map(level => <li key={level.id}>{level.name} · {level.elevationM} m · <code>{level.layerPrefix}*</code></li>)}
+              </ul>
+            </>}
+            <ul className="mt-2 space-y-1">{dxfWarnings?.map(warning => <li key={warning}>{warning}</li>)}</ul>
+          </section>}
           <Button onClick={() => void exportFile("dxf")}>Download DXF</Button>
           <Button variant="secondary" onClick={() => download(`${stem}-engineering-declaration.json`, JSON.stringify(engineeringExchangeProvenance(design.engineeringBasis), null, 2), "application/json")}>Engineering declaration JSON</Button>
            <Button variant="secondary" disabled={!ifcReport.valid} title={ifcReport.valid ? "" : "Resolve IFC validation errors first"} onClick={() => void exportFile("ifc")}>Download IFC STEP</Button>
@@ -188,7 +250,18 @@ export function DesignExportMenu({ design, projectName, onChange }: { design: De
             }} />
           </label>
           {importSummary && <p className="text-xs text-slate-400">{importSummary}</p>}
-           <Button className="sm:col-span-2" onClick={() => void exportSheets()}>Download review PDF</Button>
+          {pdfPreflight && <section aria-labelledby={pdfPreflightId} className="space-y-2 rounded-xl border border-slate-700 bg-slate-950/40 p-3 text-sm sm:col-span-2">
+            <h3 className="font-semibold" id={pdfPreflightId}>Review PDF preflight</h3>
+            {pdfPreflight.errors.length > 0 && <ul role="alert" className="list-disc space-y-1 pl-5 text-rose-300">
+              {pdfPreflight.errors.map(error => <li key={error}>{error}</li>)}
+            </ul>}
+            {pdfPreflight.warnings.length > 0 && <ul className="list-disc space-y-1 pl-5 text-amber-200">
+              {pdfPreflight.warnings.map(warning => <li key={warning}>{warning}</li>)}
+            </ul>}
+            <Button className="w-full" disabled={pdfPreflight.errors.length > 0} onClick={exportSheets}>Download review PDF</Button>
+            <Button className="w-full" variant="secondary" loading={packaging} disabled={savedRevision === undefined || pdfPreflight.errors.length > 0} onClick={() => void exportSavedReview()}>Download saved revision package (ZIP)</Button>
+            <p className="text-xs text-slate-400">{savedRevision === undefined ? "Save or reload the project to package an exact revision." : `Revision ${savedRevision} · review PDF, layered DXF and file checksums.`}</p>
+          </section>}
         </div>
       </Modal>
     </>

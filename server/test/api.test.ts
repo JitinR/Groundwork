@@ -76,6 +76,160 @@ function jsonInit(method: string, body: unknown, csrfToken?: string): RequestIni
         body: JSON.stringify(body),
     };
 }
+
+async function signInReviewer(label: string) {
+    const client = new CookieClient();
+    const username = `${label}_${randomBytes(4).toString("hex")}`;
+    const email = `${username}@example.test`;
+    const password = "ReviewerTest123";
+    const signup = await client.json<{ devOtp: string }>("/api/auth/signup", jsonInit("POST", { email, username, password, confirmPassword: password }));
+    assert.equal(signup.response.status, 201);
+    const verified = await client.json<{ csrfToken: string; user: { id: string } }>("/api/auth/verify-email", jsonInit("POST", { email, code: signup.body.devOtp }));
+    assert.equal(verified.response.status, 200);
+    return { client, username, userId: verified.body.user.id, email, csrf: verified.body.csrfToken };
+}
+
+const reviewDesign = {
+    version: 1,
+    room: { widthMm: 4200, depthMm: 3600, wallHeightMm: 2600, floorColor: "#b3a894", wallColor: "#f4f0ea" },
+    furniture: [],
+};
+
+test("blocks review links and decisions for revisions without a saved design", async () => {
+    const { sha256Hex } = await import("../src/crypto.js");
+    const { sealShareSnapshot } = await import("../src/projectShareSnapshot.js");
+    const owner = await signInReviewer("blank");
+    const created = await owner.client.json<{ id: string }>("/api/projects", jsonInit("POST", { name: "Empty preview regression", projectType: "house" }, owner.csrf));
+    assert.equal(created.response.status, 201);
+    const projectId = created.body.id;
+    const projectPath = `/api/projects/${projectId}`;
+    const sharePath = `${projectPath}/share-links`;
+    async function assertPinDenied(revision: number) {
+        const rejected = await owner.client.json<{ code: string }>(sharePath, jsonInit("POST", { baseRevision: revision }, owner.csrf));
+        assert.equal(rejected.response.status, 409);
+        assert.equal(rejected.body.code, "REVIEW_DESIGN_REQUIRED");
+    }
+
+    await assertPinDenied(0);
+    let revision = 0;
+    for (const blankDesign of [null, {}]) {
+        const saved = await owner.client.json<{ revision: number }>(projectPath, jsonInit("PATCH", { baseRevision: revision, designData: JSON.stringify(blankDesign) }, owner.csrf));
+        assert.equal(saved.response.status, 200);
+        revision = saved.body.revision;
+        await assertPinDenied(revision);
+    }
+    assert.deepEqual((await owner.client.json(sharePath)).body, { links: [] });
+
+    const token = randomBytes(32).toString("hex");
+    const linkId = randomBytes(16).toString("hex");
+    const createdAt = Math.floor(Date.now() / 1000);
+    const pinnedProject = sealShareSnapshot({
+        name: "Empty preview regression", projectType: "house", widthMm: 4200, depthMm: 3600,
+        createdAt, updatedAt: createdAt, hasPhoto: false, design: null,
+    }, { projectId, linkId, revision: 0 });
+    await db.prepare(`INSERT INTO project_share_links
+        (id, project_id, user_id, token_hash, expires_at, created_at, pinned_revision, pinned_project)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(linkId, projectId, owner.userId, sha256Hex(token), createdAt + 3600, createdAt, 0, pinnedProject);
+
+    const saved = await owner.client.request(projectPath, jsonInit("PATCH", { baseRevision: revision, designData: JSON.stringify(reviewDesign) }, owner.csrf));
+    assert.equal(saved.status, 200);
+    const publicPath = `/api/share/${token}`;
+    const publicRead = await new CookieClient().json<{ pinnedRevision: number; design: unknown }>(publicPath);
+    assert.equal(publicRead.response.status, 200);
+    assert.equal(publicRead.body.pinnedRevision, 0);
+    assert.equal(publicRead.body.design, null);
+    for (const request of [undefined, jsonInit("POST", { revision: 0, decision: "approved" }, owner.csrf)]) {
+        const denied = await owner.client.json<{ code: string }>(`${publicPath}/decision`, request);
+        assert.equal(denied.response.status, 409);
+        assert.equal(denied.body.code, "REVIEW_DESIGN_REQUIRED");
+    }
+    assert.equal(await db.prepare("SELECT link_id FROM project_share_decisions WHERE link_id=?").get(linkId), undefined);
+});
+
+test("records one named immutable decision per current member of a pinned revision", async () => {
+    const owner = await signInReviewer("owner");
+    const reviewer = await signInReviewer("reviewer");
+    const created = await owner.client.json<{ id: string }>("/api/projects", jsonInit("POST", { name: "Revision review regression", projectType: "house" }, owner.csrf));
+    assert.equal(created.response.status, 201);
+    const projectId = created.body.id;
+    const projectPath = `/api/projects/${projectId}`;
+    const saved = await owner.client.json<{ revision: number }>(projectPath, jsonInit("PATCH", { baseRevision: 0, designData: JSON.stringify(reviewDesign) }, owner.csrf));
+    assert.equal(saved.response.status, 200);
+    const revision = saved.body.revision;
+    const sharePath = `${projectPath}/share-links`;
+    const link = await owner.client.json<{ id: string; token: string; pinnedRevision: number }>(sharePath, jsonInit("POST", { baseRevision: revision }, owner.csrf));
+    assert.equal(link.response.status, 201);
+    assert.equal(link.body.pinnedRevision, revision);
+    const reviewPath = `/api/share/${link.body.token}/decision`;
+    const approve = { revision, decision: "approved" };
+    const requestChanges = { revision, decision: "changes_requested" };
+    const anonymous = new CookieClient();
+    assert.equal((await anonymous.request(reviewPath)).status, 401);
+    assert.equal((await anonymous.request(reviewPath, jsonInit("POST", approve))).status, 403);
+    const bootstrap = await anonymous.json<{ csrfToken: string }>("/api/auth/bootstrap");
+    assert.equal((await anonymous.request(reviewPath, jsonInit("POST", approve, bootstrap.body.csrfToken))).status, 401);
+    assert.equal((await reviewer.client.request(reviewPath)).status, 403);
+    assert.equal((await reviewer.client.request(reviewPath, jsonInit("POST", approve, reviewer.csrf))).status, 403);
+
+    const members = `/api/collaboration/${projectId}/members`;
+    assert.equal((await owner.client.request(members, jsonInit("POST", { identifier: reviewer.email, role: "viewer" }, owner.csrf))).status, 201);
+    const eligibility = await reviewer.client.json(reviewPath);
+    assert.deepEqual(eligibility.body, { revision, decision: null });
+    assert.equal(eligibility.response.headers.get("cache-control"), "private, no-store");
+    assert.equal((await reviewer.client.request(sharePath)).status, 403);
+    const mismatch = await reviewer.client.json<{ code: string }>(reviewPath, jsonInit("POST", { ...approve, revision: revision + 1 }, reviewer.csrf));
+    assert.equal(mismatch.response.status, 409);
+    assert.equal(mismatch.body.code, "REVIEW_REVISION_MISMATCH");
+    const mismatchedAccount = await reviewer.client.json<{ code: string }>(reviewPath, { headers: { "X-Groundwork-Account": owner.userId } });
+    assert.equal(mismatchedAccount.response.status, 409);
+    assert.equal(mismatchedAccount.body.code, "ACCOUNT_CHANGED");
+
+    type Decision = { reviewerId: string; reviewerName: string; revision: number; decision: string; decidedAt: number };
+    const submit = (decision: typeof approve) => reviewer.client.json<{ decision: Decision }>(reviewPath, jsonInit("POST", decision, reviewer.csrf));
+    const attempts = await Promise.all([submit(approve), submit(approve)]);
+    assert.deepEqual(attempts.map(result => result.response.status).sort(), [200, 201]);
+    assert.deepEqual(attempts[0].body, attempts[1].body);
+    const recorded = attempts[0].body.decision;
+    assert.deepEqual(recorded, { reviewerId: reviewer.userId, reviewerName: reviewer.username, revision, decision: "approved", decidedAt: recorded.decidedAt });
+    assert.ok(Number.isSafeInteger(recorded.decidedAt) && recorded.decidedAt > 0);
+    const conflicting = await reviewer.client.json<{ code: string }>(reviewPath, jsonInit("POST", requestChanges, reviewer.csrf));
+    assert.equal(conflicting.response.status, 409);
+    assert.equal(conflicting.body.code, "REVIEW_DECISION_EXISTS");
+    assert.deepEqual((await reviewer.client.json(reviewPath)).body, { revision, decision: recorded });
+    assert.deepEqual((await owner.client.json(reviewPath)).body, { revision, decision: null });
+    const ownerDecision = await owner.client.json<{ decision: Decision }>(reviewPath, jsonInit("POST", requestChanges, owner.csrf));
+    assert.equal(ownerDecision.response.status, 201);
+    assert.equal(ownerDecision.body.decision.reviewerId, owner.userId);
+    assert.equal(ownerDecision.body.decision.decision, "changes_requested");
+    const projectUpdate = await owner.client.json<{ revision: number }>(projectPath, jsonInit("PATCH", { name: "Later project edit", baseRevision: revision, designData: JSON.stringify({ ...reviewDesign, room: { ...reviewDesign.room, widthMm: 4800 } }) }, owner.csrf));
+    assert.equal(projectUpdate.response.status, 200);
+    assert.deepEqual((await reviewer.client.json(reviewPath)).body, { revision, decision: recorded });
+    const publicDesign = await anonymous.json<{ design: unknown }>(reviewPath.replace(/\/decision$/, ""));
+    assert.equal(publicDesign.response.status, 200);
+    assert.deepEqual(publicDesign.body.design, reviewDesign);
+    assert.ok(!("decisions" in publicDesign.body) && !("decision" in publicDesign.body));
+
+    assert.equal((await owner.client.request(`${members}/${reviewer.userId}`, { method: "DELETE", headers: { "x-csrf-token": owner.csrf } })).status, 200);
+    assert.equal((await reviewer.client.request(reviewPath, jsonInit("POST", approve, reviewer.csrf))).status, 403);
+    const revoke = await owner.client.request(`${sharePath}/${link.body.id}`, { method: "DELETE", headers: { "x-csrf-token": owner.csrf } });
+    assert.equal(revoke.status, 200);
+    assert.equal((await owner.client.request(reviewPath, jsonInit("POST", requestChanges, owner.csrf))).status, 404);
+    const history = await owner.client.json<{ links: { id: string; active: boolean; decisions: Decision[] }[] }>(sharePath);
+    const historicalLink = history.body.links.find(historyLink => historyLink.id === link.body.id);
+    assert.equal(historicalLink?.active, false);
+    assert.equal(historicalLink?.decisions.length, 2);
+    assert.deepEqual(historicalLink?.decisions.find(decision => decision.reviewerId === reviewer.userId), recorded);
+    assert.equal(history.response.headers.get("cache-control"), "private, no-store");
+
+    const nextRevision = projectUpdate.body.revision;
+    const expired = await owner.client.json<{ id: string; token: string }>(sharePath, jsonInit("POST", { baseRevision: nextRevision }, owner.csrf));
+    assert.equal(expired.response.status, 201);
+    await db.prepare("UPDATE project_share_links SET expires_at=? WHERE id=?").run(1, expired.body.id);
+    assert.equal((await owner.client.request(`/api/share/${expired.body.token}/decision`)).status, 404);
+    assert.equal((await owner.client.request(`/api/share/${expired.body.token}/decision`, jsonInit("POST", { ...approve, revision: nextRevision }, owner.csrf))).status, 404);
+});
+
 test("invalid decoded route IDs reach the application's safe 400 error handler", async () => {
     const response = await fetch(`${baseUrl}/api/share/secret%00suffix`);
     assert.equal(response.status, 400);
@@ -370,19 +524,29 @@ test("roadmap API integration slice", async (t) => {
         assert.deepEqual(read.body.design, { walls: [{ x: 12, y: 8 }], note: "confidential design" });
     });
     let shareLinkId = "";
-    await t.test("creates, reads, and revokes a project share link", async () => {
+    await t.test("pins a saved revision through edits and restores, then revokes the link", async () => {
+        const sharePath = `/api/projects/${projectId}/share-links`;
+        const anonymous = new CookieClient();
+        const stale = await client.json<{ code: string }>(sharePath, jsonInit("POST", { baseRevision: 2 }, csrfToken));
+        assert.equal(stale.response.status, 409);
+        assert.equal(stale.body.code, "REVISION_CONFLICT");
         const created = await client.json<{
             id: string;
             token: string;
             expiresAt: number;
             url: string;
-        }>(`/api/projects/${projectId}/share-links`, jsonInit("POST", { expiresInHours: 1 }, csrfToken));
+            pinnedRevision: number;
+        }>(sharePath, jsonInit("POST", { expiresInHours: 1, baseRevision: 3 }, csrfToken));
         assert.equal(created.response.status, 201);
         assert.match(created.body.id, /^[a-f0-9]{32}$/);
         assert.match(created.body.token, /^[a-f0-9]{64}$/);
         assert.equal(created.body.url, `/share/${created.body.token}`);
+        assert.equal(created.body.pinnedRevision, 3);
         shareLinkId = created.body.id;
-        const shared = await client.json<{
+        const stored = await db.prepare("SELECT pinned_project FROM project_share_links WHERE id = ?").get(shareLinkId) as { pinned_project: string };
+        assert.equal(stored.pinned_project.includes("confidential design"), false);
+        const publicPath = `/api/share/${created.body.token}`;
+        const shared = await anonymous.json<{
             id: string;
             name: string;
             projectType: string;
@@ -396,8 +560,9 @@ test("roadmap API integration slice", async (t) => {
             readOnly: boolean;
             expiresAt: number;
             revision: number;
+            pinnedRevision: number;
             hasPhoto: boolean;
-        }>(`/api/share/${created.body.token}`);
+        }>(publicPath);
         assert.equal(shared.response.status, 200);
         assert.equal(shared.body.id, projectId);
         assert.equal(shared.body.name, "Encrypted studio");
@@ -406,7 +571,19 @@ test("roadmap API integration slice", async (t) => {
         assert.equal(shared.body.readOnly, true);
         assert.equal(shared.body.expiresAt, created.body.expiresAt);
         assert.equal(shared.body.revision, 3);
+        assert.equal(shared.body.pinnedRevision, 3);
         assert.equal(shared.body.hasPhoto, false);
+        assert.equal(shared.response.headers.get("cache-control"), "private, no-store");
+        const edited = await client.json<{ revision: number }>(`/api/projects/${projectId}`, jsonInit("PATCH", {
+            name: "New working title", widthMm: 7200, designData: JSON.stringify({ walls: [], note: "working change" }), baseRevision: 3,
+        }, csrfToken));
+        assert.equal(edited.response.status, 200);
+        assert.equal(edited.body.revision, 4);
+        assert.deepEqual((await anonymous.json(publicPath)).body, shared.body);
+        const restored = await client.json<{ revision: number }>(`/api/projects/${projectId}/revisions/${snapshotId}/restore`, jsonInit("POST", { baseRevision: 4 }, csrfToken));
+        assert.equal(restored.response.status, 200);
+        assert.equal(restored.body.revision, 5);
+        assert.deepEqual((await anonymous.json(publicPath)).body, shared.body);
         const links = await client.json<{
             links: Array<{
                 id: string;
@@ -414,6 +591,7 @@ test("roadmap API integration slice", async (t) => {
                 revokedAt: number | null;
                 createdAt: number;
                 active: boolean;
+                pinnedRevision: number;
             }>;
         }>(`/api/projects/${projectId}/share-links`);
         assert.equal(links.response.status, 200);
@@ -421,6 +599,7 @@ test("roadmap API integration slice", async (t) => {
         assert.equal(links.body.links[0]?.id, shareLinkId);
         assert.equal(links.body.links[0]?.active, true);
         assert.equal(links.body.links[0]?.revokedAt, null);
+        assert.equal(links.body.links[0]?.pinnedRevision, 3);
         const revoked = await client.json<{
             ok: boolean;
         }>(`/api/projects/${projectId}/share-links/${shareLinkId}`, { method: "DELETE", headers: { "x-csrf-token": csrfToken } });
@@ -442,6 +621,23 @@ test("roadmap API integration slice", async (t) => {
         assert.equal(revokedLinks.body.links[0]?.id, shareLinkId);
         assert.equal(typeof revokedLinks.body.links[0]?.revokedAt, "number");
         assert.equal(revokedLinks.body.links[0]?.active, false);
+    });
+    await t.test("labels pre-existing links as live and preserves their current view", async () => {
+        const { sha256Hex } = await import("../src/crypto.js");
+        const oldToken = randomBytes(32).toString("hex");
+        const oldId = randomBytes(16).toString("hex");
+        const createdAt = Math.floor(Date.now() / 1000);
+        await db.prepare(`INSERT INTO project_share_links (id, project_id, user_id, token_hash, expires_at, created_at)
+            SELECT ?, id, user_id, ?, ?, ? FROM projects WHERE id = ?`).run(oldId, sha256Hex(oldToken), createdAt + 3600, createdAt, projectId);
+        const legacy = await new CookieClient().json<{ revision: number; pinnedRevision: null }>(`/api/share/${oldToken}`);
+        assert.equal(legacy.response.status, 200);
+        assert.equal(legacy.body.revision, 5);
+        assert.equal(legacy.body.pinnedRevision, null);
+        const legacyDecision = await client.json<{ code: string }>(`/api/share/${oldToken}/decision`, jsonInit("POST", { decision: "approved", revision: legacy.body.revision }, csrfToken));
+        assert.equal(legacyDecision.response.status, 409);
+        assert.equal(legacyDecision.body.code, "PINNED_REVIEW_REQUIRED");
+        const revoked = await client.json(`/api/projects/${projectId}/share-links/${oldId}`, { method: "DELETE", headers: { "x-csrf-token": csrfToken } });
+        assert.equal(revoked.response.status, 200);
     });
     await t.test("creates and lists collaboration items with CSRF protection", async () => {
         const blocked = await client.json<{

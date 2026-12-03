@@ -158,11 +158,22 @@ export interface ProjectShareLink {
   revokedAt: number | null;
   createdAt: number;
   active: boolean;
+  pinnedRevision: number | null;
+  decisions: ProjectShareDecision[];
+}
+
+export interface ProjectShareDecision {
+  reviewerId: string;
+  reviewerName: string;
+  revision: number;
+  decision: "approved" | "changes_requested";
+  decidedAt: number;
 }
 
 export interface SharedProject extends ProjectDetail {
   readOnly: true;
   expiresAt: number;
+  pinnedRevision: number | null;
 }
 
 export interface AuditEvent {

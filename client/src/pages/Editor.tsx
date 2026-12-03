@@ -13,6 +13,7 @@ import { Badge, Button, Modal, Select, Spinner, Toggle } from "../components/ui"
 import type { EditorApi } from "../editor/Canvas3D";
 import { CATALOG, catalogEntry, furnitureMount } from "../lib/catalog";
 import { download, downloadBlob, zipFiles } from "../lib/download";
+import { buildDxf, dxfExportScope } from "../lib/dxf";
 import type { Design, FurnitureItem, InfraKind, ProjectDetail, ProjectType } from "../types";
 import { defaultDesign, PROJECT_TYPE_LABELS } from "../types";
 import { cn } from "../lib/cn";
@@ -499,7 +500,6 @@ export function Editor() {
     try {
       const stem = name.trim().replace(/[^\w-]+/g, "-").toLowerCase() || "design";
       if (format === "dxf") {
-        const { buildDxf } = await import("../lib/dxf");
         download(`${stem}.dxf`, buildDxf(design), "application/dxf");
       } else if (format === "obj") {
         const { buildObjMtl } = await import("../lib/obj");
@@ -513,12 +513,10 @@ export function Editor() {
         const { buildBillOfMaterials } = await import("../lib/obj");
         download(`${stem}-bom.csv`, buildBillOfMaterials(design), "text/csv");
       } else if (format === "bim") {
-        const [{ buildObjMtl }, { buildBimExchange, buildBimScheduleCsv, buildIfcStep }, { buildDxf }] = await Promise.all([
+        const [{ buildObjMtl }, { buildBimExchange, buildBimScheduleCsv, buildIfcStep, validateIfcRoundTrip }] = await Promise.all([
           import("../lib/obj"),
           import("../lib/bim"),
-          import("../lib/dxf"),
         ]);
-        const { validateIfcRoundTrip } = await import("../lib/bim");
         const ifcReport = validateIfcRoundTrip(design);
         if (!ifcReport.valid) throw new Error("IFC validation failed; resolve the reported errors before exporting the coordination package.");
         const { obj, mtl } = buildObjMtl(design, `${stem}.mtl`);
@@ -557,6 +555,8 @@ export function Editor() {
   };
 
   const canUseCamera = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
+  const sharingBlocked = saving || Boolean(pendingDraft) || remoteRevision !== null;
+  const directDxfWarnings = exportOpen ? dxfExportScope(design).warnings : [];
   const visualization = visualizationSettings(design.visualization);
   const phaseOptions = visualization.phases.slice(0, 1000);
   const cameraPath = visualization.cameraPath ?? [];
@@ -738,9 +738,9 @@ export function Editor() {
 
   if (cadWorkspaceActive) {
     return <Suspense fallback={<div className="flex min-h-[65vh] items-center justify-center"><Spinner className="h-7 w-7" /></div>}>
-      <CadWorkspace key={id} design={design} onChange={changeDesign} projectName={name} readOnly={projectRole === "viewer"} saving={saving} saved={!pendingDraft} remoteRevision={remoteRevision}
+      <CadWorkspace key={id} design={design} onChange={changeDesign} projectName={name} readOnly={projectRole === "viewer"} saving={saving} saved={!pendingDraft} savedRevision={sharingBlocked ? undefined : revisionRef.current} remoteRevision={remoteRevision}
         onSave={() => scheduleSave(design)} draftingAvailable={Boolean(communityActive || infraActive)} onLegacy={target => { setModuleTarget(target); setCadWorkspaceActive(false); }}
-        projectControls={<><CollaborationStatus projectId={id!} onRemoteEvent={onCollaborationEvent} /><ProjectHistory projectId={id!} role={projectRole} currentDesign={design} currentRevision={revisionRef.current} onRestored={onHistoryRestore} />{recoveryControls}<Suspense fallback={null}><ProjectEngineeringBasisControl value={design.engineeringBasis} disabled={projectRole === "viewer"} onChange={engineeringBasis => changeDesign({ ...design, engineeringBasis })} /></Suspense></>} />
+        projectControls={<><CollaborationStatus projectId={id!} onRemoteEvent={onCollaborationEvent} /><ProjectHistory projectId={id!} role={projectRole} currentDesign={design} currentRevision={revisionRef.current} sharingBlocked={sharingBlocked} onRestored={onHistoryRestore} />{recoveryControls}<Suspense fallback={null}><ProjectEngineeringBasisControl value={design.engineeringBasis} disabled={projectRole === "viewer"} onChange={engineeringBasis => changeDesign({ ...design, engineeringBasis })} /></Suspense></>} />
     </Suspense>;
   }
 
@@ -759,7 +759,7 @@ export function Editor() {
             {saving ? " · saving…" : lastSaved ? " · saved" : ""}
           </p>
            <div className="flex-1" />
-           <ProjectHistory projectId={id!} role={projectRole} currentDesign={design} currentRevision={revisionRef.current} onRestored={onHistoryRestore} />
+           <ProjectHistory projectId={id!} role={projectRole} currentDesign={design} currentRevision={revisionRef.current} sharingBlocked={sharingBlocked} onRestored={onHistoryRestore} />
            <ProjectWorkspaceLinks projectId={id!} />
            <Suspense fallback={null}><ProjectEngineeringBasisControl value={design.engineeringBasis} disabled={projectRole === "viewer"} onChange={engineeringBasis => changeDesign({ ...design, engineeringBasis })} /></Suspense>
            <TeamCollaborationPanel projectId={id!} />
@@ -806,7 +806,7 @@ export function Editor() {
             {saving ? " · saving…" : lastSaved ? " · saved" : ""}
           </p>
            <div className="flex-1" />
-           <ProjectHistory projectId={id!} role={projectRole} currentDesign={design} currentRevision={revisionRef.current} onRestored={onHistoryRestore} />
+           <ProjectHistory projectId={id!} role={projectRole} currentDesign={design} currentRevision={revisionRef.current} sharingBlocked={sharingBlocked} onRestored={onHistoryRestore} />
            <ProjectWorkspaceLinks projectId={id!} />
            <Suspense fallback={null}><ProjectEngineeringBasisControl value={design.engineeringBasis} disabled={projectRole === "viewer"} onChange={engineeringBasis => changeDesign({ ...design, engineeringBasis })} /></Suspense>
            <TeamCollaborationPanel projectId={id!} />
@@ -842,7 +842,7 @@ export function Editor() {
           </p>
         </div>
 
-          <ProjectHistory projectId={id!} role={projectRole} currentDesign={design} currentRevision={revisionRef.current} onRestored={onHistoryRestore} />
+          <ProjectHistory projectId={id!} role={projectRole} currentDesign={design} currentRevision={revisionRef.current} sharingBlocked={sharingBlocked} onRestored={onHistoryRestore} />
           <ProjectWorkspaceLinks projectId={id!} />
           <Suspense fallback={null}><ProjectEngineeringBasisControl value={design.engineeringBasis} disabled={projectRole === "viewer"} onChange={engineeringBasis => changeDesign({ ...design, engineeringBasis })} /></Suspense>
            <TeamCollaborationPanel projectId={id!} />
@@ -899,7 +899,7 @@ export function Editor() {
           <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M3 17v3h18v-3M7 8l5-5 5 5M12 3v11" /></svg>
           Export / ship to CAD
         </Button>
-         <Suspense fallback={null}><DesignExportMenu design={design} projectName={name} onChange={readOnly ? undefined : changeDesign} /></Suspense>
+         <Suspense fallback={null}><DesignExportMenu design={design} projectName={name} savedRevision={sharingBlocked ? undefined : revisionRef.current} onChange={readOnly ? undefined : changeDesign} /></Suspense>
       </div>
 
       <div className="flex min-h-0 flex-1 gap-3">
@@ -1010,7 +1010,7 @@ export function Editor() {
         <div className="grid gap-3 sm:grid-cols-2">
           <ConnectorCard
             name="AutoCAD"
-            detail="Floor plan with layers per item (furniture, walls, curtains) · mm units"
+            detail="Layered 2D plan · millimetres · CAD levels grouped on separate layers"
             format="DXF"
             icon="M12 3l9 5-9 5-9-5 9-5zm0 10v8 0m-9-5h18"
             busy={exporting === "dxf"}
@@ -1076,6 +1076,10 @@ export function Editor() {
             onClick={() => void exportTo("bim")}
           />
          </div>
+         {directDxfWarnings.length > 0 && <div className="mt-4 rounded-xl border border-amber-300/20 p-3 text-xs text-slate-300">
+           <p className="font-semibold text-amber-200">DXF coverage</p>
+           <ul className="mt-2 list-disc space-y-1 pl-4">{directDxfWarnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
+         </div>}
          <div className="mt-4 grid gap-2 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-3 text-xs text-slate-400 sm:grid-cols-2">
            <div><p className="font-semibold text-cyan-200">WebXR / AR handoff boundary</p><p className="mt-1">GLB export preserves scene hierarchy and PBR-ready materials for a WebXR or native viewer.</p></div>
            <div className="sm:text-right"><Badge tone="emerald">Scene export ready</Badge><p className="mt-1">Runtime headset tracking is intentionally outside the editor.</p></div>

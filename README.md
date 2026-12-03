@@ -5,12 +5,12 @@ A deployable, full-stack design studio for interior designers, architects and si
 - **Capture a room** — camera or file upload (PNG/JPEG/WebP/GIF), traced as the canvas backdrop.
 - **Design in 3D** — place furniture, change finishes/colours, scale and rotate, paint walls/floors, add curtains (sheer/blackout/roman/panel) on any wall.
 - **Ship to CAD & 3D tools** — export DXF (AutoCAD-ready plan with layers), OBJ+MTL (Blender/3ds Max), GLB, and a furniture bill-of-materials CSV.
-- **Get paid** — subscription portal (Free / Pro ₹4,999·mo / Studio ₹11,999·yr) with UPI, card and PayPal; demo mode works with zero credentials.
+- **Workspace plans** — the signed-in Billing screen shows current plan terms and regional prices. See [plan definitions](server/src/payments/providers.ts) and [regional pricing](server/src/payments/pricing.ts) for the values used by the application.
 - **Design outside the box** — residential/commercial community and infrastructure concept workspaces with manually entered site coordinates, measured extents and local boundary references. An explicit Google Earth link supports external site inspection; embedded map imagery and survey/CRS accuracy are not provided.
 - **Hardened by default** — scrypt password hashing, TOTP 2FA, encrypted-at-rest design data and photos (AES-256-GCM), CSRF, rate limiting, account lockout and a full audit log.
 - **Bounded live collaboration** — authenticated owner presence over reconnecting SSE, encrypted collaboration events, comments/issues, snapshots, and optimistic revision conflict checks.
 
-Stack: Node 22 · Express · Supabase PostgreSQL (SQLite local/test fallback) · React 18 · Vite · Tailwind v4 · three.js.
+Stack: Node 22 · Express · Supabase PostgreSQL (SQLite local/test fallback) · React 19 · Vite · Tailwind v4 · three.js.
 
 Release 1.2 opens projects in a canvas-first CAD workspace with semantic architectural
 objects, model-space face grips, exact dimensions, transactional undo/redo, explicit
@@ -22,7 +22,7 @@ Release 1.1 adds shared request limits and circuit breakers, revision-safe saves
 atomic collaboration leases, bounded SSE streams, encrypted render inputs, key rotation,
 redacted tracing, SLO metrics, operational alerts and audited feature controls.
 The stable API prefix is `/api/v1`; installed clients may continue using `/api`.
-Design writes and snapshot restores require the last observed `baseRevision`.
+Design writes and snapshot restores require the last observed `baseRevision`. New personal-project review links capture the saved revision at creation. Older links display the live saved design and are identified as live views.
 Read [operations](docs/OPERATIONS.md), [recovery](docs/DURABLE-RECOVERY.md), and
 [release controls](docs/RELEASE.md) before deploying changes or restoring data.
 The [engineering implementation record](docs/ENGINEERING-IMPLEMENTATION.md)

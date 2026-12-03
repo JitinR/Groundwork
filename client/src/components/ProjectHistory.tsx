@@ -17,12 +17,14 @@ export function ProjectHistory({
   role,
   currentDesign,
   currentRevision,
+  sharingBlocked,
   onRestored,
 }: {
   projectId: string;
   role: NonNullable<Project["role"]>;
   currentDesign: Design;
   currentRevision: number;
+  sharingBlocked: boolean;
   onRestored: (state: { design: Design | null; projectType: ProjectType; widthMm: number; depthMm: number }) => void;
 }) {
   const canWrite = role !== "viewer";
@@ -33,7 +35,7 @@ export function ProjectHistory({
   const [links, setLinks] = useState<ProjectShareLink[]>([]);
   const [snapshotName, setSnapshotName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [newUrl, setNewUrl] = useState<string | null>(null);
+  const [newLink, setNewLink] = useState<{ id: string; url: string; revision: number } | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const busyRef = useRef<string | null>(null);
@@ -48,7 +50,7 @@ export function ProjectHistory({
 
   useEffect(() => {
     scopeGeneration.current += 1; requestGeneration.current += 1;
-    setOpen(false); setRevisions([]); setLinks([]); setSnapshotName(""); setNewUrl(null);
+    setOpen(false); setRevisions([]); setLinks([]); setSnapshotName(""); setNewLink(null);
     setBusy(null); busyRef.current = null; setLoading(false); loadingRef.current = false; setLoadError("");
   }, [projectId, role]);
 
@@ -116,14 +118,14 @@ export function ProjectHistory({
   };
 
   const share = async () => {
-    if (!canShare) return;
+    if (!canShare || sharingBlocked) return;
     const isCurrent = beginAction("share");
     if (!isCurrent) return;
     try {
-      const created = await createProjectShareLink(projectId);
+      const created = await createProjectShareLink(projectId, currentRevision);
       if (!isCurrent()) return;
       const url = `${window.location.origin}${created.url}`;
-      setNewUrl(url);
+      setNewLink({ id: created.id, url, revision: created.pinnedRevision });
       try {
         const nextLinks = await listProjectShareLinks(projectId);
         if (isCurrent()) setLinks(nextLinks);
@@ -132,7 +134,7 @@ export function ProjectHistory({
       }
       if (!isCurrent()) return;
       await navigator.clipboard?.writeText(url).catch(() => undefined);
-      if (isCurrent()) toast.push({ title: "Read-only link created", description: "The link was copied when browser permissions allowed it.", tone: "success" });
+      if (isCurrent()) toast.push({ title: "Review link created", description: `Pinned to revision ${created.pinnedRevision}.`, tone: "success" });
     } catch (err) {
       if (isCurrent()) toast.push({ title: "Could not create share link", description: err instanceof Error ? err.message : undefined, tone: "error" });
     } finally { if (isCurrent()) { busyRef.current = null; setBusy(null); } }
@@ -146,6 +148,7 @@ export function ProjectHistory({
       await revokeProjectShareLink(projectId, link.id);
       if (!isCurrent()) return;
       setLinks((current) => current.map((item) => item.id === link.id ? { ...item, active: false, revokedAt: Date.now() / 1000 } : item));
+      setNewLink((current) => current?.id === link.id ? null : current);
     } catch (err) {
       if (isCurrent()) toast.push({ title: "Could not revoke link", description: err instanceof Error ? err.message : undefined, tone: "error" });
     } finally { if (isCurrent()) { busyRef.current = null; setBusy(null); } }
@@ -178,10 +181,20 @@ export function ProjectHistory({
           </div>}
         </div>
         {canShare && <div>
-          <div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0 flex-1"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Read-only links</p><p className="mt-1 text-xs text-slate-500">Links expire after 7 days and never grant edit access.</p></div><Button size="sm" variant="outline" onClick={() => void share()} loading={busy === "share"} disabled={Boolean(busy) || loading}>Create link</Button></div>
-          {newUrl && <div className="mt-2 break-all rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2 text-xs text-emerald-300">{newUrl}</div>}
+          <div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0 flex-1"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Read-only links</p><p className="mt-1 text-xs text-slate-500">New links show one saved revision and expire after 7 days.</p></div><Button size="sm" variant="outline" onClick={() => void share()} loading={busy === "share"} disabled={Boolean(busy) || loading || sharingBlocked}>Create link</Button></div>
+          {sharingBlocked && <p role="status" className="mt-2 text-xs text-amber-200">Resolve pending changes and save or reload the project before creating a link.</p>}
+          {newLink && <div className="mt-2 break-all rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2 text-xs text-emerald-300"><p className="font-medium">Revision {newLink.revision}</p><p>{newLink.url}</p></div>}
           {!loading && !loadError && links.length === 0 && <p className="mt-2 text-xs text-slate-500">No read-only links yet.</p>}
-          <div className="mt-2 space-y-2">{!loading && links.map((link) => <div key={link.id} className="flex items-center gap-2 text-xs"><Badge tone={link.active ? "emerald" : "slate"}>{link.active ? "Active" : "Inactive"}</Badge><span className="flex-1 text-slate-500">expires {new Date(link.expiresAt * 1000).toLocaleDateString()}</span>{link.active && <Button variant="ghost" size="sm" onClick={() => void revoke(link)} loading={busy === link.id} disabled={Boolean(busy) || loading}>Revoke</Button>}</div>)}</div>
+          <div className="mt-2 space-y-2">{!loading && links.map(link => <div key={link.id} className="rounded-lg border border-slate-800 px-2 py-1.5 text-xs">
+            <div className="flex items-center gap-2"><Badge tone={link.active ? "emerald" : "slate"}>{link.active ? "Active" : "Inactive"}</Badge><span className="flex-1 text-slate-400">{link.pinnedRevision == null ? "Live view" : `Revision ${link.pinnedRevision}`} · expires {new Date(link.expiresAt * 1000).toLocaleDateString()}</span>{link.active && <Button variant="ghost" size="sm" onClick={() => void revoke(link)} loading={busy === link.id} disabled={Boolean(busy) || loading}>Revoke</Button>}</div>
+            {Boolean(link.decisions?.length) && <ul className="mt-2 space-y-1" aria-label="Recorded review decisions">
+              {link.decisions.map(decision => <li key={decision.reviewerId} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-400">
+                <Badge tone={decision.decision === "approved" ? "emerald" : "amber"}>{decision.decision === "approved" ? "Approved" : "Changes requested"}</Badge>
+                <span className="break-all">{decision.reviewerName}</span><time dateTime={new Date(decision.decidedAt * 1000).toISOString()}>{new Date(decision.decidedAt * 1000).toLocaleString()}</time>
+              </li>)}
+            </ul>}
+          </div>)}</div>
+          {links.length > 0 && <Button className="mt-2" variant="ghost" size="sm" onClick={() => void load()} disabled={Boolean(busy) || loading}>Refresh links and decisions</Button>}
         </div>}
       </div>
     </Modal>

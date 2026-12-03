@@ -110,14 +110,22 @@ export function CadViewport(props: Props) {
     const architectureActive=()=>["architecture","structure","coordination"].includes(latest.current.discipline);
     const mepActive=(element:MepElement)=>{const p=latest.current,system=cadNetworkState(design).equipment.find(item=>item.elementId===element.id)?.system;if(p.activeSystem&&system&&p.activeSystem!==system&&p.discipline!=="coordination")return false;return p.discipline==="coordination"||(p.discipline==="electrical"&&(element.system==="electrical-power"||element.system==="controls"))||(p.discipline==="plumbing"&&(element.system??"").startsWith("plumbing"));};
     function buildContext() {
-      const d=design, key=JSON.stringify({community:d.community?{...d.community,drafts:undefined,mep:undefined}:undefined,infra:d.infra?{...d.infra,drafts:undefined,mep:undefined}:undefined,room:d.room,furniture:d.furniture,curtains:d.curtains});
+      const d = design;
+      const showRoomReference = !d.community && !d.infra && (!cadObjects(d).length || d.furniture.length > 0);
+      const key = JSON.stringify({
+        community: d.community ? { ...d.community, drafts: undefined, mep: undefined } : undefined,
+        infra: d.infra ? { ...d.infra, drafts: undefined, mep: undefined } : undefined,
+        room: d.room, furniture: d.furniture, curtains: d.curtains, showRoomReference,
+      });
       if(key!==contextSignature){contextSignature=key;for(const child of [...context.children])disposeCadObject(child);
         try{
           if(d.community)context.add(buildCommunityScene({...d.community,drafts:[],mep:undefined}));
           else if(d.infra)context.add(buildInfraScene({...d.infra,drafts:[],mep:undefined}));
           else{
-            // Preserve the original interior model. It is reference context beside explicit CAD members.
-            if(!cadObjects(d).length||d.furniture.length){context.add(buildRoomParts(d));const curtains=buildCurtainParts(d);if(curtains)context.add(curtains);}
+            // Rebuild the shell reference when the first CAD objects are added or removed.
+            if (showRoomReference) context.add(buildRoomParts(d));
+            const curtains = buildCurtainParts(d);
+            if (curtains) context.add(curtains);
             for(const item of d.furniture){const group=buildFurniture(item);group.position.set(item.x*.001,(item.mountHeightM??0),item.z*.001);group.rotation.y=item.rotationDeg*Math.PI/180;context.add(group);}
           }
         }catch{latest.current.onStatus("Some legacy reference geometry could not be displayed; project data is preserved in Project modules.");}

@@ -13,6 +13,7 @@ import type {
   AssistantPlan,
   ProjectRevision,
   ProjectShareLink,
+  ProjectShareDecision,
   Design,
   SharedProject,
   CollaborationItem,
@@ -530,9 +531,9 @@ export async function listProjectShareLinks(id: string): Promise<ProjectShareLin
   return (await request<{ links: ProjectShareLink[] }>(`/api/projects/${id}/share-links`, { method: "GET" })).links;
 }
 
-export function createProjectShareLink(id: string, expiresInHours = 24 * 7) {
-  return request<{ id: string; token: string; expiresAt: number; url: string }>(`/api/projects/${id}/share-links`, {
-    method: "POST", body: JSON.stringify({ expiresInHours }),
+export function createProjectShareLink(id: string, baseRevision: number, expiresInHours = 24 * 7) {
+  return request<{ id: string; token: string; expiresAt: number; pinnedRevision: number; url: string }>(`/api/projects/${id}/share-links`, {
+    method: "POST", body: JSON.stringify({ expiresInHours, baseRevision }),
   });
 }
 
@@ -542,6 +543,18 @@ export function revokeProjectShareLink(id: string, linkId: string) {
 
 export function getSharedProject(token: string): Promise<SharedProject> {
   return request<SharedProject>(`/api/share/${encodeURIComponent(token)}`, { method: "GET" }, { skipCsrf: true });
+}
+
+export function getShareDecision(token: string, accountId: string, signal?: AbortSignal) {
+  return request<{ revision: number; decision: ProjectShareDecision | null }>(`/api/share/${encodeURIComponent(token)}/decision`, {
+    method: "GET", headers: { "X-Groundwork-Account": accountId }, signal,
+  });
+}
+
+export function recordShareDecision(token: string, accountId: string, revision: number, decision: ProjectShareDecision["decision"], signal?: AbortSignal) {
+  return request<{ decision: ProjectShareDecision }>(`/api/share/${encodeURIComponent(token)}/decision`, {
+    method: "POST", headers: { "X-Groundwork-Account": accountId }, body: JSON.stringify({ revision, decision }), signal,
+  });
 }
 
 /* ---------------------------------- Audit --------------------------------- */

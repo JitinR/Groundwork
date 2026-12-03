@@ -20,6 +20,7 @@
 /* Shared models expose camera buttons; editor pointer listeners cannot drag saved objects. */
 .shared-project__viewport canvas, .shared-project__viewport [data-scene], .shared-project__viewport button { pointer-events: none; }
 .shared-project__viewport button { display: none !important; }
+.shared-project__viewport .cad-viewport { inset: 0 !important; }
 .shared-project__camera-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 19px; border-top: 1px solid var(--gw-border); }
 .shared-project__camera-toolbar p { font-size: 10px; color: var(--gw-muted); line-height: 1.5; }
 .shared-project__camera-buttons { display: flex; align-items: center; gap: 3px; }
@@ -27,6 +28,7 @@
 .shared-project__camera-buttons button { display: grid; place-items: center; border: 1px solid transparent; border-radius: 6px; color: var(--gw-text); background: transparent; height: 32px; width: 32px; font-size: 20px; line-height: 1; }
 .shared-project__camera-buttons button:hover:not(:disabled) { border-color: var(--gw-border); background: var(--gw-surface-raised); color: var(--gw-accent); }
 .shared-project__camera-buttons button:disabled { opacity: .35; }
+.shared-project__camera-toolbar--cad button { width: auto; padding-inline: 9px; font-size: 12px; }
 .shared-project__camera-buttons svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .shared-project__camera-error { font-size: 11px; color: var(--gw-muted); padding: 0 22px 15px; }
 .shared-project__details { display: grid; gap: 18px; }

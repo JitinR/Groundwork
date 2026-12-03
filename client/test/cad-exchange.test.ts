@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { defaultDesign, type Design, type DraftElement } from "../src/types";
 import { cadFootprintArea, cadQuantities, createCadObject, executeCadCommand, localCadAxis, resizeDraft, resolveCadSnap } from "../src/lib/cadModel";
-import { buildDxf } from "../src/lib/dxf";
+import { buildDxf, dxfExportScope } from "../src/lib/dxf";
 import { defaultCommunity, defaultTower, makeAmenity } from "../src/lib/community";
 import { defaultInfra } from "../src/lib/infra";
 import { buildBimExchange, buildBimScheduleCsv, buildIfcStep, ifcSourceGuid, validateIfcProfile, validateIfcStep } from "../src/lib/bim";
@@ -173,6 +173,65 @@ test("DXF plan coordinates follow the same positive-Y rotation as the viewport",
   assert.match(buildIfcStep(project(wall)), /IFCDIRECTION\(\(0\.000000000,-1\.000000000,0\.\)\)/);
 });
 
+test("multistorey DXF groups coincident objects, openings, dimensions and routes by level", () => {
+  const ground = { id: "ground", name: "Floor 01", elevation: 0, floorHeight: 3.048 };
+  const upper = { id: "upper", name: "Floor 02", elevation: 3.048, floorHeight: 3.048 };
+  const groundSlab = { ...createCadObject("slab", ground), id: "slab-a", w: 12.192, d: 7.62 };
+  const upperSlab = { ...createCadObject("slab", upper), id: "slab-b", w: 12.192, d: 7.62 };
+  const upperWall = { ...createCadObject("wall", upper), id: "wall-b", openings: [{ id: "window-b", kind: "window" as const, widthM: 1, heightM: 1, offsetM: 0, sillM: 1 }] };
+  const dimension = { ...createCadObject("dimension", upper), id: "dim-b", label: "Measured span", w: 5 };
+  const legacyLine = { ...createCadObject("line"), id: "legacy-line" };
+  const design = project(groundSlab, upperSlab, upperWall, dimension, legacyLine);
+  design.cad!.levels = [ground, upper];
+  design.mep!.elements.push({
+    id: "duct-b", kind: "duct", name: "Upper supply", color: "#859abc", visible: true, levelId: upper.id,
+    route: [{ x: 0, y: 3.048, z: 0 }, { x: 1, y: 3.048, z: 0 }], width: .3, height: .2, diameter: 0,
+  });
+  const both = buildDxf(design);
+  assert.equal(buildDxf(design), both);
+  const scope = dxfExportScope(design);
+  assert.deepEqual(scope.levels.map(level => [level.id, level.objectCount]), [["ground", 1], ["upper", 4]]);
+  assert.equal(scope.unassignedCount, 1);
+  const entities = dxfEntities(both);
+  const byId = (id: string) => entities.find(entity => entity.values.some(([code, value]) => code === 1000 && value === id))!;
+  const onLayer = (layer: string) => entities.filter(entity => entity.values.some(([code, value]) => code === 8 && value === layer));
+  const coordinates = (id: string) => byId(id).values.filter(([code]) => code === 10 || code === 20).map(([, value]) => Number(value));
+  assert.deepEqual(coordinates("slab-a"), [-6096, -3810, 6096, -3810, 6096, 3810, -6096, 3810]);
+  assert.deepEqual(coordinates("slab-a"), coordinates("slab-b"));
+  const [lowerScope, upperScope] = scope.levels;
+  assert.ok(onLayer(lowerScope.layerPrefix + "SLABS").includes(byId("slab-a")));
+  assert.ok(onLayer(upperScope.layerPrefix + "SLABS").includes(byId("slab-b")));
+  assert.deepEqual(byId("slab-b").values.slice(-2), [[1000, "level:upper"], [1040, "3048.000"]]);
+  assert.ok(onLayer(upperScope.layerPrefix + "OPENINGS").includes(byId("window-b")));
+  assert.ok(onLayer(upperScope.layerPrefix + "DIMENSIONS").includes(byId("dim-b")));
+  assert.ok(onLayer(upperScope.layerPrefix + "TEXT").includes(byId("duct-b")));
+  assert.equal(onLayer(upperScope.layerPrefix + "MEP_DUCT").length, 1);
+  assert.ok(onLayer("UNASSIGNED_DRAFTING").includes(byId("legacy-line")));
+  assert.doesNotMatch(both, /6\.00 m|4\.00 m/);
+  const filtered = buildDxf(design, { levelId: upper.id });
+  assert.match(filtered, /selected level/);
+  assert.match(filtered, /slab-b/);
+  assert.doesNotMatch(filtered, /slab-a|legacy-line/);
+  assert.throws(() => buildDxf(design, { levelId: "missing" }), /existing level/);
+});
+
+test("legacy room and assets remain available without adding fallback walls to authored DXF", () => {
+  const room = defaultDesign();
+  room.furniture.push({ id: "asset", type: "sofa", name: "Blue sofa", x: 0, z: 0, scale: 1, rotationDeg: 0, color: "#859abc" });
+  const legacy = buildDxf(room);
+  assert.match(legacy, /6\.00 m/);
+  assert.match(legacy, /4\.00 m/);
+  assert.match(legacy, /Blue sofa/);
+  const withDraft = { ...room, drafts: [{ ...createCadObject("wall"), id: "authored-wall" }] };
+  const authored = buildDxf(withDraft);
+  assert.match(authored, /authored-wall/);
+  assert.match(authored, /Blue sofa/);
+  assert.doesNotMatch(authored, /6\.00 m|4\.00 m/);
+  const custom = buildDxf({ ...withDraft, room: { ...room.room, widthMm: 7100 } });
+  assert.match(custom, /7\.10 m/);
+  assert.match(custom, /ROOM_REF_DIMENSIONS/);
+});
+
 test("community DXF uses the rotated tower footprint from the design without exporting the default room", () => {
   const community = { ...defaultCommunity("commercial"), commercialStyle: "hotel" as const };
   community.towers = [{
@@ -190,6 +249,7 @@ test("community DXF uses the rotated tower footprint from the design without exp
   assert.ok(circle);
   assert.ok(circle.values.some(([code, value]) => code === 40 && Number(value) === 4000));
   assert.ok(!entities.some(entity => entity.values.some(([code, value]) => code === 8 && value === "DIMENSIONS")));
+  assert.match(buildDxf({ ...defaultDesign(), community }), /Parking bays, terrain and generated interiors/);
 });
 
 test("highway DXF contains the concept carriageway, median and shoulders instead of a room", () => {
