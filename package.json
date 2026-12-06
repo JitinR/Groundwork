@@ -41,7 +41,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.1",
-    "concurrently": "^10.0.7",
+    "concurrently": "^10.1.0",
     "supabase": "3.5.0"
   },
   "overrides": {
