@@ -29,9 +29,13 @@ async function run() {
     return { rows: result.rows, fields: result.fields, command: result.command,
       rowCount: result.command === 'SELECT' ? result.rows.length : result.affectedRows, oid: 0 };
   }
+  async function standaloneQuery(text, values) {
+    const release = await acquire();
+    try { return await query(text, values); } finally { release(); }
+  }
   // Patch the CJS driver before its ESM namespace is created. Production uses real pg.Pool.
   require('pg').Pool = class extends EventEmitter {
-    async query(text, values) { const release = await acquire(); try { return await query(text, values); } finally { release(); } }
+    query(text, values) { return standaloneQuery(text, values); }
     async connect() { const release = await acquire(); return { query, release }; }
     async end() {}
   };
@@ -149,9 +153,11 @@ async function run() {
     assert.equal((await other.request('GET',linksUrl)).status,403);
     const ownerLinks = await owner.request('GET',linksUrl);
     assert.deepEqual(ownerLinks.data.links.find(item => item.id === link.data.id).decisions,[decision.data.decision]);
-    await assert.rejects(() => engine.query("UPDATE groundwork.project_share_decisions SET decision='changes_requested'"), /permission denied/);
-    await assert.rejects(() => engine.query("UPDATE groundwork.project_share_issues SET dxf_encrypted='different'"), /permission denied/);
-    await assert.rejects(() => engine.query('DELETE FROM groundwork.project_share_issues'), /permission denied/);
+    // Telemetry can still hold a pooled transaction after an HTTP response.
+    // Run each expected failure outside that transaction on PGlite's shared connection.
+    await assert.rejects(() => standaloneQuery("UPDATE groundwork.project_share_decisions SET decision='changes_requested'"), { code: '42501' });
+    await assert.rejects(() => standaloneQuery("UPDATE groundwork.project_share_issues SET dxf_encrypted='different'"), { code: '42501' });
+    await assert.rejects(() => standaloneQuery('DELETE FROM groundwork.project_share_issues'), { code: '42501' });
     const copied = await other.request('POST',`/api/projects/${id}/duplicate`,{ name:'Personal draft' });
     assert.equal(copied.status,201);
     assert.deepEqual((await other.request('GET',`/api/projects/${copied.data.id}`)).data.design,design);
@@ -194,7 +200,7 @@ async function run() {
     assert.equal((await other.request('POST',`${tenantShare}/decision`,tenantApproval)).status,201);
     assert.equal((await owner.request('DELETE',`${orgUrl}/members/pg-other`)).status,200);
     assert.equal((await other.request('GET',`${tenantShare}/artifacts/pdf`)).status,404);
-    await assert.rejects(() => engine.query('UPDATE groundwork.project_share_links SET organization_id=NULL WHERE id=$1',[tenantLink.data.id]), /organization scope.*cannot be changed/);
+    await assert.rejects(() => standaloneQuery('UPDATE groundwork.project_share_links SET organization_id=NULL WHERE id=$1',[tenantLink.data.id]), /organization scope.*cannot be changed/);
     assert.equal((await owner.request('DELETE',`${linksUrl}/${tenantLink.data.id}`)).status,200);
     assert.equal((await owner.request('GET',tenantShare)).status,404);
     assert.deepEqual((await owner.request('GET',`${linksUrl}/${tenantLink.data.id}/artifacts/pdf`,undefined,{},true)).data,pdf);
