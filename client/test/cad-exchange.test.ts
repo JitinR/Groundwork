@@ -249,7 +249,40 @@ test("community DXF uses the rotated tower footprint from the design without exp
   assert.ok(circle);
   assert.ok(circle.values.some(([code, value]) => code === 40 && Number(value) === 4000));
   assert.ok(!entities.some(entity => entity.values.some(([code, value]) => code === 8 && value === "DIMENSIONS")));
-  assert.match(buildDxf({ ...defaultDesign(), community }), /Parking bays, terrain and generated interiors/);
+  assert.match(buildDxf({ ...defaultDesign(), community }), /Underground parking, terrain and generated interiors/);
+});
+
+test("community DXF carries forty discrete surface parking bay outlines within the local plot", () => {
+  const community = defaultCommunity("residential");
+  community.land = { width: 400, depth: 500, unit: "ft" };
+  community.parking = { mode: "surface", surfaceBays: 40 };
+  const design = { ...defaultDesign(), community };
+  const bayEntities = (source: string) => dxfEntities(source)
+    .filter(entity => entity.values.some(([code, value]) => code === 8 && value === "PARKING_SURFACE"));
+  const exported = buildDxf(design), bays = bayEntities(exported);
+  assert.equal(bays.length, 40);
+  assert.match(exported, /40 of 40 target bays/);
+  const footprints = bays.map(({ kind, values }, index) => {
+    assert.equal(kind, "LWPOLYLINE");
+    assert.ok(values.some(([code, value]) => code === 70 && value === "1"));
+    assert.ok(values.some(([code, value]) => code === 1000 && value === `surface-parking-bay-${index + 1}`));
+    const x = values.filter(([code]) => code === 10).map(([, value]) => Number(value));
+    const y = values.filter(([code]) => code === 20).map(([, value]) => Number(value));
+    const footprint = { left: Math.min(...x), right: Math.max(...x), bottom: Math.min(...y), top: Math.max(...y) };
+    assert.equal(footprint.right - footprint.left, 2_500);
+    assert.equal(footprint.top - footprint.bottom, 5_000);
+    assert.ok(footprint.left >= -60_960 && footprint.right <= 60_960 && footprint.bottom >= -76_200 && footprint.top <= 76_200);
+    return footprint;
+  });
+  for (const [index, bay] of footprints.entries()) for (const other of footprints.slice(index + 1)) {
+    assert.ok(bay.right <= other.left || bay.left >= other.right || bay.top <= other.bottom || bay.bottom >= other.top);
+  }
+  community.land = { width: 8, depth: 12, unit: "m" };
+  const reduced = buildDxf(design);
+  assert.equal(bayEntities(reduced).length, 4);
+  assert.match(reduced, /4 of 40 target bays/);
+  community.parking = { mode: "underground", surfaceBays: 40 };
+  assert.equal(bayEntities(buildDxf(design)).length, 0);
 });
 
 test("highway DXF contains the concept carriageway, median and shoulders instead of a room", () => {

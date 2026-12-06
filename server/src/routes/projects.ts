@@ -12,8 +12,10 @@ import { conflictingDesignLock } from "../designLocks.js";
 import { parseDesignInput } from "../designValidation.js";
 import { canManageProject, canReadProject, canWriteProject, getProjectAccess } from "../projectAccess.js";
 import { organizationAudit } from "../organization.js";
-import { hasSavedReviewDesign, sealShareSnapshot } from "../projectShareSnapshot.js";
+import { hasSavedReviewDesign, isReviewableSavedDesign, sealShareSnapshot } from "../projectShareSnapshot.js";
 import { shareDecisionRecord, type ShareDecisionRow } from "../projectShareDecisions.js";
+import { captureReviewIssue, openPinnedReview, openReviewIssue, reviewDownloadKindSchema, reviewIssueInputSchema, type ReviewIssueRow } from "../projectReviewIssue.js";
+import { sendReviewDownload } from "../projectReviewDownloads.js";
 
 const router = Router();
 const VAULT_KEY = deriveVaultKey(MASTER_KEY);
@@ -116,6 +118,7 @@ const revisionSchema = z.object({ name: z.string().trim().min(1).max(80), design
 const shareLinkSchema = z.object({
   expiresInHours: z.number().int().min(1).max(24 * 30).default(24 * 7),
   baseRevision: baseRevisionSchema.optional(),
+  issue: reviewIssueInputSchema.optional(),
 });
 
 async function projectForUser(projectId: string, userId: string) {
@@ -511,31 +514,46 @@ router.get("/:id/share-links", asyncHandler(async (req: AuthedRequest, res) => {
     res.status(access ? 403 : 404).json({ error: access ? "Owner access required" : "Project not found" });
     return;
   }
-  const rows = (await db.prepare("SELECT id, expires_at, revoked_at, created_at, pinned_revision FROM project_share_links WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC")
-    .all(projectId, access.ownerId)) as { id: string; expires_at: number; revoked_at: number | null; created_at: number; pinned_revision: number | null }[];
+  const organizationId = access.organizationId;
+  const scope = organizationId ? "organization" : "personal";
+  const rows = (await db.prepare(`SELECT l.id, l.expires_at, l.revoked_at, l.created_at, l.pinned_revision, i.manifest_sha256, i.manifest_json
+      FROM project_share_links l JOIN projects p ON p.id=l.project_id AND p.user_id=l.user_id
+      LEFT JOIN project_share_issues i ON l.id=i.link_id
+      WHERE l.project_id=? AND l.user_id=? AND l.organization_id IS NOT DISTINCT FROM ?
+        AND l.organization_id IS NOT DISTINCT FROM p.organization_id ORDER BY l.created_at DESC`)
+    .all(projectId, access.ownerId, organizationId ?? null)) as ({ id: string; expires_at: number; revoked_at: number | null; created_at: number; pinned_revision: number | null } & ReviewIssueRow)[];
   const decisionsByLink = new Map<string, ReturnType<typeof shareDecisionRecord>[]>();
-  if (!access.organizationId) {
-    const decisions = await db.prepare(`SELECT d.link_id, d.actor_id, d.actor_name, d.revision, d.decision, d.decided_at
+  const decisions = await db.prepare(`SELECT d.link_id, d.actor_id, d.actor_name, d.revision, d.decision, d.decided_at, d.manifest_sha256
       FROM project_share_decisions d JOIN project_share_links l ON l.id=d.link_id
       JOIN projects p ON p.id=l.project_id AND p.user_id=l.user_id
-      WHERE l.project_id=? AND l.user_id=? AND p.organization_id IS NULL
-      ORDER BY d.decided_at DESC, d.actor_id`).all(projectId, access.ownerId) as (ShareDecisionRow & { link_id: string })[];
-    for (const decision of decisions) {
-      const records = decisionsByLink.get(decision.link_id) ?? [];
-      records.push(shareDecisionRecord(decision));
-      decisionsByLink.set(decision.link_id, records);
-    }
+      WHERE l.project_id=? AND l.user_id=? AND l.organization_id IS NOT DISTINCT FROM ?
+        AND l.organization_id IS NOT DISTINCT FROM p.organization_id
+      ORDER BY d.decided_at DESC, d.actor_id`).all(projectId, access.ownerId, organizationId ?? null) as (ShareDecisionRow & { link_id: string })[];
+  for (const decision of decisions) {
+    const records = decisionsByLink.get(decision.link_id) ?? [];
+    records.push(shareDecisionRecord(decision));
+    decisionsByLink.set(decision.link_id, records);
   }
-  res.json({ links: rows.map((row) => ({
-    id: row.id, expiresAt: row.expires_at, revokedAt: row.revoked_at, createdAt: row.created_at,
-    pinnedRevision: row.pinned_revision, active: !row.revoked_at && row.expires_at > now(), decisions: decisionsByLink.get(row.id) ?? [],
-  })) });
+  res.json({ scope, links: rows.map((row) => {
+    const issue = row.pinned_revision === null ? null : openReviewIssue(row, { projectId, linkId: row.id, revision: row.pinned_revision, organizationId });
+    return {
+      id: row.id, expiresAt: row.expires_at, revokedAt: row.revoked_at, createdAt: row.created_at,
+      pinnedRevision: row.pinned_revision, active: !row.revoked_at && row.expires_at > now(), decisions: decisionsByLink.get(row.id) ?? [], scope,
+      ...(issue ? { issue } : {}),
+    };
+  }) });
 }));
 
 /* POST /api/projects/:id/share-links */
 router.post("/:id/share-links", asyncHandler(async (req: AuthedRequest, res) => {
+  res.set("Cache-Control", "private, no-store");
+  const expectedAccount = req.get("X-Groundwork-Account");
+  if (expectedAccount !== undefined && expectedAccount !== req.user!.id) {
+    res.status(409).json({ error: "The signed-in account changed. Reload the project before publishing.", code: "ACCOUNT_CHANGED" });
+    return;
+  }
   const parsed = shareLinkSchema.safeParse(req.body || {});
-  if (!parsed.success) {
+  if (!parsed.success || (parsed.data.issue && parsed.data.baseRevision === undefined)) {
     res.status(400).json({ error: "Provide a valid saved revision and an expiry between 1 hour and 30 days" });
     return;
   }
@@ -546,8 +564,12 @@ router.post("/:id/share-links", asyncHandler(async (req: AuthedRequest, res) => 
     if (!canManageProject(access)) {
       return { status: access ? 403 : 404, body: { error: access ? "Owner access required" : "Project not found" } };
     }
-    if (access.organizationId) {
-      return { status: 403, body: { error: "Public share links are disabled for organization projects" } };
+    const organizationId = access.organizationId;
+    if (organizationId && !parsed.data.issue) {
+      return { status: 403, body: { error: "Publish a drawing issue for an organization project.", code: "ORGANIZATION_DRAWING_ISSUE_REQUIRED" } };
+    }
+    if (organizationId && !await canWriteProject(access)) {
+      return { status: 403, body: { error: "Organization is currently read-only." } };
     }
     const project = await projectForUser(projectId, userId);
     if (!project) return { status: 404, body: { error: "Project not found" } };
@@ -564,7 +586,15 @@ router.post("/:id/share-links", asyncHandler(async (req: AuthedRequest, res) => 
     if (!hasSavedReviewDesign(design)) {
       return { status: 409, body: { error: "Save a design before creating a review link.", code: "REVIEW_DESIGN_REQUIRED" } };
     }
+    if (parsed.data.issue && !isReviewableSavedDesign(design, project.project_type)) {
+      return { status: 409, body: { error: "Save a previewable design before issuing review files.", code: "REVIEW_DESIGN_REQUIRED" } };
+    }
     const id = randomId();
+    const identity = { projectId, linkId: id, revision: pinnedRevision, organizationId };
+    const captured = parsed.data.issue ? captureReviewIssue(parsed.data.issue, identity) : null;
+    if (parsed.data.issue && !captured) {
+      return { status: 400, body: { error: "Provide one valid PDF and one DXF with matching checksums and a combined size up to 2.5 MiB.", code: "REVIEW_ARTIFACT_INVALID" } };
+    }
     const token = randomToken(32);
     const createdAt = now();
     const expiresAt = createdAt + parsed.data.expiresInHours * 3600;
@@ -572,29 +602,77 @@ router.post("/:id/share-links", asyncHandler(async (req: AuthedRequest, res) => 
       design, name: project.name, projectType: project.project_type,
       widthMm: project.width_mm, depthMm: project.depth_mm, hasPhoto: Boolean(project.photo_file_id),
       createdAt: project.created_at, updatedAt: project.updated_at,
-    }, { projectId, linkId: id, revision: pinnedRevision });
+      ...(captured ? { issueManifestSha256: captured.issue.manifestSha256 } : {}),
+    }, identity);
     await db.prepare(`INSERT INTO project_share_links
-      (id, project_id, user_id, token_hash, expires_at, created_at, pinned_revision, pinned_project)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, projectId, access.ownerId, sha256Hex(token), expiresAt, createdAt, pinnedRevision, snapshot);
-    await logAudit(userId, "project.share_link_created", { projectId, linkId: id, expiresAt, pinnedRevision }, req);
-    return { status: 201, body: { id, token, expiresAt, pinnedRevision, url: `/share/${token}` } };
+      (id, project_id, user_id, token_hash, expires_at, created_at, pinned_revision, pinned_project, organization_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, projectId, access.ownerId, sha256Hex(token), expiresAt, createdAt, pinnedRevision, snapshot, organizationId ?? null);
+    if (captured) {
+      await db.prepare(`INSERT INTO project_share_issues (link_id, manifest_sha256, manifest_json, pdf_encrypted, dxf_encrypted)
+        VALUES (?, ?, ?, ?, ?)`).run(id, captured.issue.manifestSha256, captured.manifestJson, captured.pdfEncrypted, captured.dxfEncrypted);
+    }
+    const details = { projectId, linkId: id, expiresAt, pinnedRevision, ...(captured ? { manifestSha256: captured.issue.manifestSha256 } : {}) };
+    await logAudit(userId, "project.share_link_created", details, req);
+    if (organizationId) await organizationAudit(organizationId, userId, "project.share_link_created", details);
+    return { status: 201, body: { id, token, expiresAt, pinnedRevision, url: `/share/${token}`, scope: organizationId ? "organization" : "personal", ...(captured ? { issue: captured.issue } : {}) } };
   });
   res.status(outcome.status).json(outcome.body);
 }));
 
+router.get("/:id/share-links/:linkId/artifacts/:kind", asyncHandler(async (req: AuthedRequest, res) => {
+  res.set("Cache-Control", "private, no-store");
+  res.set("X-Content-Type-Options", "nosniff");
+  const kind = reviewDownloadKindSchema.safeParse(routeParam(req, "kind"));
+  const projectId = routeParam(req, "id");
+  const linkId = routeParam(req, "linkId");
+  const expectedAccount = req.get("X-Groundwork-Account");
+  if (expectedAccount !== undefined && expectedAccount !== req.user!.id) {
+    res.status(409).json({ error: "The signed-in account changed. Reload the project.", code: "ACCOUNT_CHANGED" }); return;
+  }
+  const access = await getProjectAccess(projectId, req.user!.id);
+  if (!canManageProject(access) || !kind.success) {
+    res.status(access && !canManageProject(access) ? 403 : 404).json({ error: "Issued review artifact not found or not accessible." }); return;
+  }
+  const row = await db.prepare(`SELECT l.pinned_revision, l.pinned_project, i.manifest_sha256, i.manifest_json
+    FROM project_share_links l JOIN project_share_issues i ON i.link_id=l.id
+    JOIN projects p ON p.id=l.project_id AND p.user_id=l.user_id
+    WHERE l.id=? AND l.project_id=? AND l.user_id=? AND l.organization_id IS NOT DISTINCT FROM ?
+      AND l.organization_id IS NOT DISTINCT FROM p.organization_id`)
+    .get(linkId, projectId, access.ownerId, access.organizationId ?? null) as ({ pinned_revision: number | null; pinned_project: string | null } & ReviewIssueRow) | undefined;
+  if (!row || row.pinned_revision === null || !row.pinned_project) {
+    res.status(404).json({ error: "Issued review artifact not found." }); return;
+  }
+  const identity = { projectId, linkId, revision: row.pinned_revision, organizationId: access.organizationId };
+  let issue;
+  try {
+    issue = openPinnedReview(row.pinned_project, row, identity).issue;
+  } catch {
+    res.status(422).json({ error: "Issued review is unreadable." }); return;
+  }
+  if (!issue) { res.status(404).json({ error: "Issued review artifact not found." }); return; }
+  await sendReviewDownload(res, identity, issue, kind.data);
+}));
+
 /* DELETE /api/projects/:id/share-links/:linkId */
 router.delete("/:id/share-links/:linkId", asyncHandler(async (req: AuthedRequest, res) => {
-  const access = (await getProjectAccess(routeParam(req, "id"), req.user!.id));
-  if (!canManageProject(access)) { res.status(access ? 403 : 404).json({ error: access ? "Owner access required" : "Project not found" }); return; }
-  const result = (await db.prepare("UPDATE project_share_links SET revoked_at = ? WHERE id = ? AND project_id = ? AND user_id = ? AND revoked_at IS NULL")
-    .run(now(), routeParam(req, "linkId"), routeParam(req, "id"), access.ownerId));
-  if (!result.changes) {
-    res.status(404).json({ error: "Share link not found" });
-    return;
-  }
-  (await logAudit(req.user!.id, "project.share_link_revoked", { projectId: routeParam(req, "id"), linkId: routeParam(req, "linkId") }, req));
-  res.json({ ok: true });
+  res.set("Cache-Control", "private, no-store");
+  const projectId = routeParam(req, "id");
+  const linkId = routeParam(req, "linkId");
+  const actorId = req.user!.id;
+  const outcome = await withTransaction(async () => {
+    const access = await getProjectAccess(projectId, actorId);
+    if (!canManageProject(access)) return { status: access ? 403 : 404, body: { error: access ? "Owner access required" : "Project not found" } };
+    const result = await db.prepare(`UPDATE project_share_links SET revoked_at=?
+      WHERE id=? AND project_id=? AND user_id=? AND revoked_at IS NULL AND organization_id IS NOT DISTINCT FROM ?`)
+      .run(now(), linkId, projectId, access.ownerId, access.organizationId ?? null);
+    if (!result.changes) return { status: 404, body: { error: "Share link not found" } };
+    const details = { projectId, linkId };
+    await logAudit(actorId, "project.share_link_revoked", details, req);
+    if (access.organizationId) await organizationAudit(access.organizationId, actorId, "project.share_link_revoked", details);
+    return { status: 200, body: { ok: true } };
+  });
+  res.status(outcome.status).json(outcome.body);
 }));
 
 /* POST /api/projects/:id/photo */

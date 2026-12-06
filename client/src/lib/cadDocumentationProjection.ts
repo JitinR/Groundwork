@@ -6,13 +6,16 @@ export interface CadDrawingPoint { x: number; y: number }
 export interface CadDrawingBounds { minX: number; minY: number; maxX: number; maxY: number }
 export interface CadDrawingPath { objectId: string; points: CadDrawingPoint[]; closed: boolean }
 export interface CadDrawingCircle { objectId: string; cx: number; cy: number; radius: number }
+export interface CadDrawingDimension { objectId: string; start: CadDrawingPoint; end: CadDrawingPoint; lengthM: number }
 export interface CadDocumentationProjection {
   units: "m";
   kind: "plan" | "elevation" | "section";
   orientation: Exclude<DocumentationOrientation, "custom">;
   bounds: CadDrawingBounds | null;
+  geometryBounds: CadDrawingBounds | null;
   paths: CadDrawingPath[];
   circles: CadDrawingCircle[];
+  dimensions: CadDrawingDimension[];
   includedObjectIds: string[];
   hiddenObjectIds: string[];
   outOfScopeObjectIds: string[];
@@ -32,6 +35,15 @@ const solids = new Set(["wall", "column", "beam", "slab", "roof"]);
 const pointKey = (p: CadDrawingPoint) => `${Math.round(p.x * 1e8)},${Math.round(p.y * 1e8)}`;
 const edgeKey = (a: CadDrawingPoint, b: CadDrawingPoint) => [pointKey(a), pointKey(b)].sort().join("|");
 const finite = (value: number) => Number.isFinite(value) && Math.abs(value) <= 1e8;
+
+function extendBounds(bounds: CadDrawingBounds | null, point: CadDrawingPoint): CadDrawingBounds {
+  if (!bounds) return { minX: point.x, minY: point.y, maxX: point.x, maxY: point.y };
+  bounds.minX = Math.min(bounds.minX, point.x);
+  bounds.minY = Math.min(bounds.minY, point.y);
+  bounds.maxX = Math.max(bounds.maxX, point.x);
+  bounds.maxY = Math.max(bounds.maxY, point.y);
+  return bounds;
+}
 
 /**
  * World-metre orthographic edges, with no paper scaling or model mutation.
@@ -55,14 +67,14 @@ export function projectCadDocumentation(
   const objects = cadObjects(design), levels = cadLevels(design);
   if (objects.length > MAX_OBJECTS) throw new Error("CAD drawing projection supports at most 10,000 authored objects. Select a smaller model.");
   if (view.levelId && !levels.some(level => level.id === view.levelId)) throw new Error("The drawing's selected level does not exist. Choose an existing level before exporting.");
-  const result: CadDocumentationProjection = { units: "m", kind: view.kind, orientation: view.orientation as CadDocumentationProjection["orientation"], bounds: null, paths: [], circles: [], includedObjectIds: [], hiddenObjectIds: [], outOfScopeObjectIds: [], notIntersectedObjectIds: [], excludedObjectIds: [], warnings: [] };
+  const result: CadDocumentationProjection = { units: "m", kind: view.kind, orientation: view.orientation as CadDocumentationProjection["orientation"], bounds: null, geometryBounds: null, paths: [], circles: [], dimensions: [], includedObjectIds: [], hiddenObjectIds: [], outOfScopeObjectIds: [], notIntersectedObjectIds: [], excludedObjectIds: [], warnings: [] };
   const warnings = new Set<string>(["Authored CAD geometry only: generated site/building forms, room shells, furniture and MEP routes are outside this view.", section ? "Section lines are actual authored-solid/plane intersections. Geometry beyond the cut, assemblies and concealed components are not inferred." : "No hidden-line removal is performed. Top projections are not floor-plan cuts; elevations are not sections."]);
   let pointBudget = 0, wallCells = 0;
   const ids = new Set<string>();
   const expand = (p: CadDrawingPoint) => {
     if (!finite(p.x) || !finite(p.y)) throw new Error("CAD drawing coordinates must be finite and within the supported range.");
-    if (!result.bounds) result.bounds = { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y };
-    else { result.bounds.minX = Math.min(result.bounds.minX, p.x); result.bounds.minY = Math.min(result.bounds.minY, p.y); result.bounds.maxX = Math.max(result.bounds.maxX, p.x); result.bounds.maxY = Math.max(result.bounds.maxY, p.y); }
+    result.bounds = extendBounds(result.bounds, p);
+    result.geometryBounds = extendBounds(result.geometryBounds, p);
   };
   const project = (p: Point3): CadDrawingPoint => {
     if (!finite(p.x) || !finite(p.y) || !finite(p.z)) throw new Error("CAD drawing geometry contains invalid coordinates.");
@@ -75,7 +87,7 @@ export function projectCadDocumentation(
     const x = view.orientation === "north" ? -p.x : view.orientation === "east" ? -p.z : view.orientation === "south" ? p.x : p.z;
     return { x, y: p.y };
   };
-  const guardBudget = () => { if (result.paths.length + result.circles.length > MAX_PRIMITIVES) throw new Error("CAD drawing exceeds its edge budget. Use a level-scoped view or a smaller model."); };
+  const guardBudget = () => { if (result.paths.length + result.circles.length + result.dimensions.length > MAX_PRIMITIVES) throw new Error("CAD drawing exceeds its edge budget. Use a level-scoped view or a smaller model."); };
   for (const object of objects) {
     pointBudget += object.points?.length ?? 0;
     if (pointBudget > MAX_POINTS) throw new Error("CAD drawing exceeds its stored-path point budget. Select fewer objects.");
@@ -90,6 +102,11 @@ export function projectCadDocumentation(
     if (object.kind === "spline") {
       result.excludedObjectIds.push(object.id);
       warnings.add("Spline objects are omitted: stored control polygons do not define an evaluated spline curve.");
+      continue;
+    }
+    if (object.kind === "dimension" && view.kind !== "plan") {
+      result.excludedObjectIds.push(object.id);
+      warnings.add("Authored plan dimensions are omitted from elevations and sections.");
       continue;
     }
     if (section && !solids.has(object.kind)) {
@@ -109,6 +126,16 @@ export function projectCadDocumentation(
       if (pitch) { const dy = y - r.height / 2; y = r.height / 2 + dy * Math.cos(pitch) - z * Math.sin(pitch); z = dy * Math.sin(pitch) + z * Math.cos(pitch); }
       return { x: object.x + p.x * c + z * s, y: r.elevation + y, z: object.z - p.x * s + z * c };
     };
+    if (object.kind === "dimension") {
+      const start = project(world({ x: -r.width / 2, y: 0, z: 0 }));
+      const end = project(world({ x: r.width / 2, y: 0, z: 0 }));
+      result.bounds = extendBounds(extendBounds(result.bounds, start), end);
+      result.dimensions.push({ objectId: object.id, start, end, lengthM: r.width });
+      result.includedObjectIds.push(object.id);
+      if (object.label) warnings.add("PDF dimension labels use measured lengths. Custom dimension labels remain in the model and DXF.");
+      guardBudget();
+      continue;
+    }
     const edges = new Set<string>();
     const line = (a: Point3, b: Point3) => {
       const first = project(world(a)), second = project(world(b));

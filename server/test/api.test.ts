@@ -118,7 +118,7 @@ test("blocks review links and decisions for revisions without a saved design", a
         revision = saved.body.revision;
         await assertPinDenied(revision);
     }
-    assert.deepEqual((await owner.client.json(sharePath)).body, { links: [] });
+    assert.deepEqual((await owner.client.json(sharePath)).body, { scope: "personal", links: [] });
 
     const token = randomBytes(32).toString("hex");
     const linkId = randomBytes(16).toString("hex");
@@ -145,6 +145,221 @@ test("blocks review links and decisions for revisions without a saved design", a
         assert.equal(denied.body.code, "REVIEW_DESIGN_REQUIRED");
     }
     assert.equal(await db.prepare("SELECT link_id FROM project_share_decisions WHERE link_id=?").get(linkId), undefined);
+});
+
+test("publishes fixed review files and validates artifact-bound decisions and retained owner downloads", async () => {
+    const { sha256Hex } = await import("../src/crypto.js");
+    const { buildDxf } = await import("../../client/src/lib/dxf.js");
+    const owner = await signInReviewer("issue_owner");
+    const reviewer = await signInReviewer("issue_view");
+    const anonymous = new CookieClient();
+    const { response, body } = await owner.client.json<{ id: string }>("/api/projects", jsonInit("POST", { name: "Fixed review files", projectType: "house" }, owner.csrf));
+    assert.equal(response.status, 201);
+    const projectId = body.id;
+    const project = `/api/projects/${projectId}`;
+    const share = `${project}/share-links`;
+    async function save(baseRevision: number, design: unknown) {
+        const saved = await owner.client.json<{ revision: number }>(project, jsonInit("PATCH", { baseRevision, designData: JSON.stringify(design) }, owner.csrf));
+        assert.equal(saved.response.status, 200);
+        return saved.body.revision;
+    }
+    const pdf = Buffer.from("%PDF-1.4\n% fixed review test artifact\n%%EOF\n");
+    const dxf = Buffer.from(buildDxf(reviewDesign));
+    const issue = {
+        artifacts: [
+            { kind: "pdf", name: "review.pdf", base64: pdf.toString("base64"), sha256: sha256Hex(pdf) },
+            { kind: "dxf", name: "review.dxf", base64: dxf.toString("base64"), sha256: sha256Hex(dxf) },
+        ],
+        warnings: ["Furniture finishes are outside this drawing issue."],
+    };
+    const incomplete = await save(0, { metadata: "A saved object without a model" });
+    const malformedIssue = await owner.client.json<{ code: string }>(share, jsonInit("POST", { baseRevision: incomplete, issue }, owner.csrf));
+    assert.equal(malformedIssue.response.status, 409);
+    assert.equal(malformedIssue.body.code, "REVIEW_DESIGN_REQUIRED");
+    const legacy = await owner.client.json<{ token: string }>(share, jsonInit("POST", { baseRevision: incomplete }, owner.csrf));
+    assert.equal(legacy.response.status, 201);
+    const legacyPath = `/api/share/${legacy.body.token}`;
+    const incompleteRead = await anonymous.json<{ reviewable: boolean }>(legacyPath);
+    assert.equal(incompleteRead.response.status, 200);
+    assert.equal(incompleteRead.body.reviewable, false);
+    assert.equal((await owner.client.request(`${legacyPath}/decision`)).status, 409);
+    assert.equal((await owner.client.request(`${legacyPath}/decision`, jsonInit("POST", { revision: incomplete, decision: "approved" }, owner.csrf))).status, 409);
+
+    const revision = await save(incomplete, reviewDesign);
+    const wrongAccount = await owner.client.json<{ code: string }>(share, {
+        ...jsonInit("POST", { baseRevision: revision, issue }, owner.csrf),
+        headers: { "content-type": "application/json", "x-csrf-token": owner.csrf, "x-groundwork-account": reviewer.userId },
+    });
+    assert.equal(wrongAccount.response.status, 409);
+    assert.equal(wrongAccount.body.code, "ACCOUNT_CHANGED");
+    const wrongDigest = { ...issue, artifacts: [{ ...issue.artifacts[0], sha256: "0".repeat(64) }, issue.artifacts[1]] };
+    const rejected = await owner.client.json<{ code: string }>(share, jsonInit("POST", { baseRevision: revision, issue: wrongDigest }, owner.csrf));
+    assert.equal(rejected.response.status, 400);
+    assert.equal(rejected.body.code, "REVIEW_ARTIFACT_INVALID");
+    const published = await owner.client.json<{
+        id: string; token: string; pinnedRevision: number;
+        issue: { manifestSha256: string; artifacts: { kind: string; name: string; byteLength: number; sha256: string }[]; warnings: string[] };
+    }>(share, jsonInit("POST", { baseRevision: revision, issue }, owner.csrf));
+    assert.equal(published.response.status, 201);
+    const manifest = published.body.issue;
+    const manifestSha256 = manifest.manifestSha256;
+    assert.equal(published.body.pinnedRevision, revision);
+    assert.deepEqual(manifest.warnings, issue.warnings);
+    assert.deepEqual(manifest.artifacts.map(file => file.sha256), [sha256Hex(pdf), sha256Hex(dxf)]);
+    const stored = await db.prepare("SELECT pdf_encrypted, dxf_encrypted FROM project_share_issues WHERE link_id=?").get(published.body.id) as { pdf_encrypted: string; dxf_encrypted: string };
+    assert.ok(!stored.pdf_encrypted.includes(pdf.toString("base64")) && !stored.dxf_encrypted.includes(dxf.toString("base64")));
+    await assert.rejects(async () => db.prepare("UPDATE project_share_issues SET pdf_encrypted='different' WHERE link_id=?").run(published.body.id), /cannot be changed/);
+
+    const shared = `/api/share/${published.body.token}`;
+    const publicRead = await anonymous.json<{ issue: typeof manifest; reviewable: boolean }>(shared);
+    assert.equal(publicRead.response.status, 200);
+    assert.equal(publicRead.body.reviewable, true);
+    assert.deepEqual(publicRead.body.issue, manifest);
+    assert.equal((await anonymous.request(`${shared}/artifacts/pdf`)).status, 401);
+    assert.equal((await reviewer.client.request(`${shared}/artifacts/pdf`)).status, 403);
+    const members = `/api/collaboration/${projectId}/members`;
+    assert.equal((await owner.client.request(members, jsonInit("POST", { identifier: reviewer.email, role: "viewer" }, owner.csrf))).status, 201);
+    assert.equal((await reviewer.client.request(`${shared}/artifacts/pdf`, { headers: { "X-Groundwork-Account": owner.userId } })).status, 409);
+    const retained = `${share}/${published.body.id}/artifacts`;
+    assert.equal((await reviewer.client.request(`${retained}/pdf`)).status, 403);
+    const decisionPath = `${shared}/decision`;
+    const eligibility = await reviewer.client.json(decisionPath);
+    assert.deepEqual(eligibility.body, { revision, manifestSha256, decision: null });
+    for (const incorrect of [undefined, "0".repeat(64)]) {
+        const mismatch = await reviewer.client.json<{ code: string }>(decisionPath, jsonInit("POST", { revision, decision: "approved", manifestSha256: incorrect }, reviewer.csrf));
+        assert.equal(mismatch.response.status, 409);
+        assert.equal(mismatch.body.code, "REVIEW_ISSUE_MISMATCH");
+    }
+    await assert.rejects(async () => db.prepare(`INSERT INTO project_share_decisions
+        (link_id, actor_id, actor_name, revision, decision, decided_at) VALUES (?, ?, ?, ?, 'approved', 1)`)
+        .run(published.body.id, owner.userId, owner.username, revision), /must match the issued artifact manifest/);
+    const approved = await reviewer.client.json<{ decision: { manifestSha256: string } }>(decisionPath, jsonInit("POST", { revision, decision: "approved", manifestSha256 }, reviewer.csrf));
+    assert.equal(approved.response.status, 201);
+    assert.equal(approved.body.decision.manifestSha256, manifestSha256);
+    assert.deepEqual((await reviewer.client.json(decisionPath, jsonInit("POST", { revision, decision: "approved", manifestSha256 }, reviewer.csrf))).body, approved.body);
+
+    await save(revision, { ...reviewDesign, room: { ...reviewDesign.room, widthMm: 4600 } });
+    for (const [kind, bytes] of [["pdf", pdf], ["dxf", dxf]] as const) {
+        const download = await reviewer.client.request(`${shared}/artifacts/${kind}`);
+        assert.equal(download.status, 200);
+        assert.equal(download.headers.get("cache-control"), "private, no-store");
+        assert.match(download.headers.get("content-disposition") ?? "", /^attachment/);
+        assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
+    }
+    const looseManifest = await reviewer.client.request(`${shared}/artifacts/manifest`);
+    assert.equal(looseManifest.status, 200);
+    assert.equal(sha256Hex(Buffer.from(await looseManifest.arrayBuffer())), manifestSha256);
+    assert.equal((await owner.client.request(`${share}/${published.body.id}`, { method: "DELETE", headers: { "x-csrf-token": owner.csrf } })).status, 200);
+    assert.equal((await reviewer.client.request(`${shared}/artifacts/pdf`)).status, 404);
+    assert.equal((await reviewer.client.request(decisionPath)).status, 404);
+    const retainedPdf = await owner.client.request(`${retained}/pdf`);
+    assert.equal(retainedPdf.status, 200);
+    assert.deepEqual(Buffer.from(await retainedPdf.arrayBuffer()), pdf);
+    const history = await owner.client.json<{ links: { id: string; issue?: typeof manifest; decisions: unknown[] }[] }>(share);
+    const recorded = history.body.links.find(link => link.id === published.body.id);
+    assert.deepEqual(recorded?.issue, manifest);
+    assert.deepEqual(recorded?.decisions, [approved.body.decision]);
+});
+
+test("restricts organization issues and retained files to their current tenant roles", async () => {
+    const { sha256Hex } = await import("../src/crypto.js");
+    const { buildDxf } = await import("../../client/src/lib/dxf.js");
+    const owner = await signInReviewer("orgowner");
+    const reviewer = await signInReviewer("orgviewer");
+    const outsider = await signInReviewer("otherorg");
+    const anonymous = new CookieClient();
+    const organization = await owner.client.json<{ id: string }>("/api/organizations", jsonInit("POST", { name: "Reviewing practice" }, owner.csrf));
+    const unrelated = await outsider.client.json<{ id: string }>("/api/organizations", jsonInit("POST", { name: "Unrelated practice" }, outsider.csrf));
+    assert.equal(organization.response.status, 201);
+    assert.equal(unrelated.response.status, 201);
+    const orgPath = `/api/organizations/${organization.body.id}`;
+    const otherOrgPath = `/api/organizations/${unrelated.body.id}`;
+    const created = await owner.client.json<{ id: string }>("/api/projects", jsonInit("POST", { name: "Retained private drawings", projectType: "house" }, owner.csrf));
+    assert.equal(created.response.status, 201);
+    const projectId = created.body.id;
+    const project = `/api/projects/${projectId}`;
+    const share = `${project}/share-links`;
+    const saved = await owner.client.json<{ revision: number }>(project, jsonInit("PATCH", { baseRevision: 0, designData: JSON.stringify(reviewDesign) }, owner.csrf));
+    assert.equal(saved.response.status, 200);
+    const previous = await owner.client.json<{ id: string; token: string }>(share, jsonInit("POST", { baseRevision: saved.body.revision }, owner.csrf));
+    assert.equal(previous.response.status, 201);
+    const previousUrl = `/api/share/${previous.body.token}`;
+    assert.equal((await anonymous.request(previousUrl)).status, 200);
+    assert.equal((await owner.client.request(`${orgPath}/projects`, jsonInit("POST", { projectId }, owner.csrf))).status, 200);
+    assert.equal((await outsider.client.request(`${otherOrgPath}/projects`, jsonInit("POST", { projectId }, outsider.csrf))).status, 409);
+    assert.equal((await anonymous.request(previousUrl)).status, 404);
+    assert.deepEqual((await owner.client.json(share)).body, { scope: "organization", links: [] });
+
+    const pdf = Buffer.from("%PDF-1.4\n% organization issue test artifact\n%%EOF\n");
+    const dxf = Buffer.from(buildDxf(reviewDesign));
+    const issue = { artifacts: [
+        { kind: "pdf", name: "tenant-plan.pdf", base64: pdf.toString("base64"), sha256: sha256Hex(pdf) },
+        { kind: "dxf", name: "tenant-plan.dxf", base64: dxf.toString("base64"), sha256: sha256Hex(dxf) },
+    ] };
+    const revision = (await owner.client.json<{ revision: number }>(project)).body.revision;
+    const addReviewer = () => owner.client.request(`${orgPath}/members`, jsonInit("POST", { identifier: reviewer.email, role: "viewer" }, owner.csrf));
+    const voidIssue = (client: typeof owner, id: string) => client.client.request(`${share}/${id}`, { method: "DELETE", headers: { "x-csrf-token": client.csrf } });
+    assert.equal((await addReviewer()).status, 201);
+    assert.equal((await owner.client.request(share, jsonInit("POST", { baseRevision: revision }, owner.csrf))).status, 403);
+    assert.equal((await reviewer.client.request(share, jsonInit("POST", { baseRevision: revision, issue }, reviewer.csrf))).status, 403);
+    assert.equal((await outsider.client.request(share, jsonInit("POST", { baseRevision: revision, issue }, outsider.csrf))).status, 404);
+    const issued = await owner.client.json<{ id: string; token: string; scope: string; issue: { manifestSha256: string } }>(share, jsonInit("POST", { baseRevision: revision, issue }, owner.csrf));
+    assert.equal(issued.response.status, 201);
+    assert.equal(issued.body.scope, "organization");
+    const shared = `/api/share/${issued.body.token}`;
+    const archive = `${share}/${issued.body.id}/artifacts/pdf`;
+    const decision = `${shared}/decision`;
+    const approval = { revision, decision: "approved", manifestSha256: issued.body.issue.manifestSha256 };
+    const denied = await anonymous.json<{ code: string }>(shared);
+    assert.equal(denied.response.status, 401);
+    assert.equal(denied.body.code, "REVIEW_SIGN_IN_REQUIRED");
+    assert.ok(!("design" in denied.body) && !("issue" in denied.body));
+    assert.equal(denied.response.headers.get("cache-control"), "private, no-store");
+    assert.equal((await anonymous.request(`${shared}/artifacts/pdf`)).status, 401);
+    for (const path of [shared, decision, `${shared}/artifacts/dxf`, share, archive]) assert.equal((await outsider.client.request(path)).status, 404);
+    assert.equal((await outsider.client.request(decision, jsonInit("POST", approval, outsider.csrf))).status, 404);
+    assert.equal((await voidIssue(outsider, issued.body.id)).status, 404);
+    assert.equal((await voidIssue(reviewer, issued.body.id)).status, 403);
+    const upgraded = await reviewer.client.json<{ scope: string; design: unknown; issue: unknown }>(shared, { headers: { "X-Groundwork-Account": reviewer.userId } });
+    assert.equal(upgraded.response.status, 200);
+    assert.equal(upgraded.body.scope, "organization");
+    assert.deepEqual(upgraded.body.design, reviewDesign);
+    assert.deepEqual(upgraded.body.issue, issued.body.issue);
+    assert.equal((await reviewer.client.request(shared, { headers: { "X-Groundwork-Account": owner.userId } })).status, 409);
+    const received = await reviewer.client.request(`${shared}/artifacts/pdf`);
+    assert.equal(received.status, 200);
+    assert.deepEqual(Buffer.from(await received.arrayBuffer()), pdf);
+    assert.equal((await reviewer.client.request(archive)).status, 403);
+    const approved = await reviewer.client.json<{ decision: { manifestSha256: string } }>(decision, jsonInit("POST", approval, reviewer.csrf));
+    assert.equal(approved.response.status, 201);
+    assert.equal(approved.body.decision.manifestSha256, approval.manifestSha256);
+    assert.equal((await owner.client.request(archive)).status, 200);
+    await assert.rejects(async () => db.prepare("UPDATE project_share_links SET organization_id=NULL WHERE id=?").run(issued.body.id), /scope.*cannot be changed/);
+
+    const removeReviewer = `${orgPath}/members/${reviewer.userId}`;
+    assert.equal((await owner.client.request(removeReviewer, { method: "DELETE", headers: { "x-csrf-token": owner.csrf } })).status, 200);
+    for (const path of [shared, decision, `${shared}/artifacts/manifest`]) assert.equal((await reviewer.client.request(path)).status, 404);
+    assert.equal((await reviewer.client.request(decision, jsonInit("POST", approval, reviewer.csrf))).status, 404);
+    assert.equal((await addReviewer()).status, 201);
+    assert.equal((await owner.client.request(`${orgPath}/transfer-owner`, jsonInit("POST", { userId: reviewer.userId }, owner.csrf))).status, 200);
+    assert.equal((await reviewer.client.request(`${orgPath}/members/${owner.userId}`, { method: "DELETE", headers: { "x-csrf-token": reviewer.csrf } })).status, 200);
+    for (const path of [shared, decision, `${shared}/artifacts/pdf`, share, archive]) assert.equal((await owner.client.request(path)).status, 404);
+
+    assert.equal((await reviewer.client.request(`${share}/${previous.body.id}/artifacts/pdf`)).status, 404);
+    assert.equal((await voidIssue(reviewer, issued.body.id)).status, 200);
+    assert.equal((await reviewer.client.request(shared)).status, 404);
+    assert.equal((await reviewer.client.request(`${shared}/artifacts/pdf`)).status, 404);
+    const retained = await reviewer.client.request(archive);
+    assert.equal(retained.status, 200);
+    assert.deepEqual(Buffer.from(await retained.arrayBuffer()), pdf);
+    const history = await reviewer.client.json<{ scope: string; links: { id: string; scope: string; active: boolean; decisions: unknown[] }[] }>(share);
+    assert.equal(history.body.scope, "organization");
+    assert.deepEqual(history.body.links.map(link => [link.id, link.scope, link.active, link.decisions]), [[issued.body.id, "organization", false, [approved.body.decision]]]);
+    const audit = await reviewer.client.json<{ events: { action: string }[] }>(`${orgPath}/audit`);
+    assert.equal(audit.response.status, 200);
+    for (const action of ["project.share_link_created", "project.share_decision_recorded", "project.share_link_revoked"]) {
+        assert.ok(audit.body.events.some(event => event.action === action), `Missing tenant audit event ${action}`);
+    }
 });
 
 test("records one named immutable decision per current member of a pinned revision", async () => {

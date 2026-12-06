@@ -1,13 +1,14 @@
-import type { Design, InfraDesign, CommunityDesign, DocumentationMetadata, DocumentationSheet, DocumentationView } from "../types";
+import type { Design, DimensionStyle, InfraDesign, CommunityDesign, DocumentationMetadata, DocumentationSheet, DocumentationView } from "../types";
 import { computeTakeoff, type TakeoffItem } from "./takeoff";
 import { computeInfraTakeoff, INFRA_LABELS } from "./infra";
-import { amenityFootprint, landMeters, towerMeters } from "./community";
+import { amenityFootprint, landMeters, surfaceParkingBayLayout, towerMeters } from "./community";
 import { documentationFor, documentationIssues } from "./documentation";
 import { buildDocumentationSchedule, documentationInventory, scheduleCellText, type ScheduleResult } from "./documentationSchedule";
 import { validateDesign } from "./compliance";
 import { engineeringExchangeProvenance } from "./exchangeProvenance";
 import { cadObjects } from "./cadModel";
 import { projectCadDocumentation } from "./cadDocumentationProjection";
+import { formatDimensionMetres, technicalGraphicsSettings } from "./technicalGraphics";
 
 type PdfPage = string[];
 const MAX_PAGES = 500;
@@ -69,7 +70,7 @@ function titleBlock(page: PdfPage, projectName: string, definition: Documentatio
 const POINTS_PER_METRE = 1000 * 72 / 25.4;
 const CAD_DRAWING = { x: 66, y: 155, width: 660, height: 300 };
 type CadProjection = ReturnType<typeof projectCadDocumentation>;
-interface CadViewLayout { projection: CadProjection; denominator: number | null; pointsPerMetre: number; originX: number; originY: number; section?: DocumentationView["section"]; }
+interface CadViewLayout { projection: CadProjection; denominator: number | null; pointsPerMetre: number; originX: number; originY: number; dimensionStyle: DimensionStyle; section?: DocumentationView["section"]; }
 
 /** Scale is a physical paper ratio, never an implicit fit-to-page operation. */
 function cadViewLayout(design: Design, view: DocumentationView): CadViewLayout {
@@ -84,13 +85,13 @@ function cadViewLayout(design: Design, view: DocumentationView): CadViewLayout {
   if (width * pointsPerMetre > CAD_DRAWING.width + 0.001 || height * pointsPerMetre > CAD_DRAWING.height + 0.001) {
     throw new Error(`${view.name}: the authored geometry does not fit the 233 x 106 mm drawing area at 1:${denominator}. Choose a larger scale denominator, a smaller level scope, or NTS. The drawing was not shrunk or clipped.`);
   }
-  return { projection, denominator, pointsPerMetre, section: view.kind === "section" ? view.section : undefined,
+  return { projection, denominator, pointsPerMetre, dimensionStyle: technicalGraphicsSettings(design.technicalGraphics).dimensionStyle, section: view.kind === "section" ? view.section : undefined,
     originX: CAD_DRAWING.x + (CAD_DRAWING.width - width * pointsPerMetre) / 2 - (bounds?.minX ?? 0) * pointsPerMetre,
     originY: CAD_DRAWING.y + (CAD_DRAWING.height - height * pointsPerMetre) / 2 - (bounds?.minY ?? 0) * pointsPerMetre };
 }
 
 function renderCadView(page: PdfPage, layout: CadViewLayout) {
-  const { projection, denominator, pointsPerMetre, originX, originY } = layout;
+  const { projection, denominator, pointsPerMetre, originX, originY, dimensionStyle } = layout;
   const x = (value: number) => originX + value * pointsPerMetre;
   const y = (value: number) => originY + value * pointsPerMetre;
   const drawingLabel = layout.section ? `SECTION ${layout.section.axis.toUpperCase()}=${layout.section.offsetM} m | LOOK ${projection.orientation.toUpperCase()}` : `${projection.kind === "plan" ? "TOP" : "ELEVATION"} WIREFRAME PROJECTION | ${projection.orientation.toUpperCase()}`;
@@ -105,6 +106,42 @@ function renderCadView(page: PdfPage, layout: CadViewLayout) {
     const cx = x(circle.cx), cy = y(circle.cy), r = circle.radius * pointsPerMetre, k = r * 0.5522847498307936;
     command(page, `% CAD object ${safe(circle.objectId)} circle`);
     command(page, `0 G 0 g 0.6 w ${num(cx + r)} ${num(cy)} m ${num(cx + r)} ${num(cy + k)} ${num(cx + k)} ${num(cy + r)} ${num(cx)} ${num(cy + r)} c ${num(cx - k)} ${num(cy + r)} ${num(cx - r)} ${num(cy + k)} ${num(cx - r)} ${num(cy)} c ${num(cx - r)} ${num(cy - k)} ${num(cx - k)} ${num(cy - r)} ${num(cx)} ${num(cy - r)} c ${num(cx + k)} ${num(cy - r)} ${num(cx + r)} ${num(cy - k)} ${num(cx + r)} ${num(cy)} c h S`);
+  }
+  for (const dimension of projection.dimensions) {
+    const x1 = x(dimension.start.x), y1 = y(dimension.start.y), x2 = x(dimension.end.x), y2 = y(dimension.end.y);
+    const dx = x2 - x1, dy = y2 - y1, length = Math.hypot(dx, dy);
+    if (length === 0) continue;
+    const reverse = Math.abs(dx) < length * 1e-8 ? dy < 0 : dx < 0;
+    const direction = reverse ? -1 : 1;
+    const ux = dx / length * direction, uy = dy / length * direction;
+    const nx = -uy, ny = ux;
+    const label = formatDimensionMetres(dimension.lengthM, dimensionStyle);
+    const labelWidth = label.length * 4;
+    command(page, `% CAD dimension ${safe(dimension.objectId)}`);
+    line(page, x1, y1, x2, y2, 0.3);
+    line(page, x1 - nx * 3, y1 - ny * 3, x1 + nx * 3, y1 + ny * 3, 0.3);
+    line(page, x2 - nx * 3, y2 - ny * 3, x2 + nx * 3, y2 + ny * 3, 0.3);
+    const tx = (x1 + x2) / 2 - ux * labelWidth / 2 + nx * 4;
+    const ty = (y1 + y2) / 2 - uy * labelWidth / 2 + ny * 4;
+    command(page, `BT /F2 7 Tf ${num(ux)} ${num(uy)} ${num(nx)} ${num(ny)} ${num(tx)} ${num(ty)} Tm (${esc(label)}) Tj ET`);
+  }
+  const extents = projection.geometryBounds;
+  if (projection.kind === "plan" && extents) {
+    const width = extents.maxX - extents.minX, depth = extents.maxY - extents.minY;
+    const labels: string[] = [];
+    if (width > 1e-8) {
+      const left = x(extents.minX), right = x(extents.maxX);
+      line(page, left, 141, right, 141, 0.45);
+      line(page, left, 138, left, 144, 0.45); line(page, right, 138, right, 144, 0.45);
+      labels.push(`width ${formatDimensionMetres(width, dimensionStyle)}`);
+    }
+    if (depth > 1e-8) {
+      const bottom = y(extents.minY), top = y(extents.maxY);
+      line(page, 54, bottom, 54, top, 0.45);
+      line(page, 51, bottom, 57, bottom, 0.45); line(page, 51, top, 57, top, 0.45);
+      labels.push(`depth ${formatDimensionMetres(depth, dimensionStyle)}`);
+    }
+    if (labels.length) text(page, `PROJECTED GEOMETRY EXTENTS | ${labels.join(" | ")}`, CAD_DRAWING.x, 128, 7, true);
   }
   if (projection.bounds && denominator !== null) {
     const targetMetres = 120 / pointsPerMetre;
@@ -157,6 +194,12 @@ function communityPages(page: PdfPage, design: CommunityDesign, sheet: string) {
     const oy = 145;
     box(page, ox, oy, land.w * scale, land.d * scale, 0.25);
     text(page, `SITE PLAN  ${land.w.toFixed(1)} x ${land.d.toFixed(1)} m`, ox, oy + land.d * scale + 18, 9, true);
+    if (design.parking.mode === "surface") {
+      const { requested, bays } = surfaceParkingBayLayout(design);
+      for (const bay of bays) box(page, ox + (bay.x + (land.w - bay.width) / 2) * scale,
+        oy + (bay.z + (land.d - bay.depth) / 2) * scale, bay.width * scale, bay.depth * scale, 0.4);
+      text(page, `SURFACE PARKING ${bays.length} / ${requested} target bays | schematic rectangular grid`, 90, 105, 7);
+    }
     design.towers.forEach((tower, index) => {
       const size = towerMeters(tower);
       const x = ox + (tower.x + land.w / 2 - size.w / 2) * scale;
@@ -257,7 +300,11 @@ function reviewQuantities(design: Design) {
     if (hasSiteInput) records.push({ label: "Site rectangle input", qty: Number((land.w * land.d).toFixed(2)), unit: "m2", basis: "Stored plot dimensions. Survey area unconfirmed." });
     if (community.towers.length) records.push({ label: "Towers", qty: community.towers.length, unit: "each", basis: "Count of persisted parametric tower records" });
     if (community.amenities.length) records.push({ label: "Amenities", qty: community.amenities.length, unit: "each", basis: "Count of persisted amenity records" });
-    if (community.parking.mode === "surface") records.push({ label: "Surface parking target", qty: community.parking.surfaceBays, unit: "bays", basis: "Entered count. Individual bay geometry unconfirmed." });
+    if (community.parking.mode === "surface") {
+      const { requested, bays } = surfaceParkingBayLayout(community);
+      records.push({ label: "Surface parking target", qty: requested, unit: "bays", basis: "Entered count" });
+      records.push({ label: "Modeled surface parking", qty: bays.length, unit: "bays", basis: "2.5 x 5 m outlines within the local plot rectangle" });
+    }
     const hasEstimateInputs = hasSiteInput || community.towers.length || community.amenities.length || community.parking.mode !== "none";
     const estimates = hasEstimateInputs ? computeTakeoff(community).items.filter(item => item.qty !== 0 && item.group !== "Schedules" && item.key !== "bays") : [];
     const basement = community.parking.mode === "underground" ? community.parking.underground : undefined;
@@ -315,6 +362,7 @@ function prepareSheets(design: Design) {
       if (projection.excludedObjectIds.length) warnings.add(`${sheet.number} / ${view.name} omits ${projection.excludedObjectIds.length} unsupported CAD object(s). See the projection notes for details.`);
       if (projection.hiddenObjectIds.length || projection.outOfScopeObjectIds.length) warnings.add(`${sheet.number} / ${view.name} has ${projection.hiddenObjectIds.length} hidden object(s) and ${projection.outOfScopeObjectIds.length} outside the selected level.`);
       if (!projection.bounds) warnings.add(`${sheet.number} / ${view.name} has no visible authored geometry ${view.kind === "section" ? "intersecting the selected cut and level" : "within the drawing scope"}.`);
+      else if (!projection.geometryBounds && projection.dimensions.length) warnings.add(`${sheet.number} / ${view.name} contains authored dimensions without model geometry.`);
     }
     return { sheet, kind, views };
   });
@@ -381,10 +429,11 @@ function buildPages(projectName: string, design: Design, preparation: ReturnType
     const maximumLines = (MAX_PAGES - pages.length) * 20;
     for (const entry of entries) {
       const value = safe(entry);
-      const count = Math.max(1, Math.ceil(value.length / 115)) + 1;
+      const gap = lines.length ? 1 : 0;
+      const count = Math.max(1, Math.ceil(value.length / 115)) + gap;
       if (lines.length + count > maximumLines) throw new Error("The PDF notes exceed 500 pages. Select fewer or shorter records.");
+      if (gap) lines.push("");
       for (let start = 0; start < Math.max(value.length, 1); start += 115) lines.push(value.slice(start, start + 115));
-      lines.push("");
     }
     if (!lines.length) lines.push("No saved records.");
     for (let start = 0; start < lines.length; start += 20) {
@@ -454,6 +503,7 @@ function buildPages(projectName: string, design: Design, preparation: ReturnType
           const projectionNotes = [
             "Scope: authored CAD objects only. Room furniture, generated buildings/site/terrain and MEP/network geometry are not included in this drawing.",
             layout.section ? `Declared vertical cut: ${layout.section.axis.toUpperCase()}=${layout.section.offsetM} m; look direction ${view.orientation}. Only intersected supported solids are drawn, with no beyond-plane geometry.` : "Top projections are not floor cuts. Elevations project all supported edges; overlapping objects remain visible. Circles use standard PDF cubic curves.",
+            ...(layout.projection.kind === "plan" && layout.projection.geometryBounds ? ["Plan extent dimensions measure visible projected geometry within the selected level scope. Authored dimensions are excluded from the extent calculation."] : []),
             ...layout.projection.warnings,
             ...(layout.projection.hiddenObjectIds.length ? [`Hidden objects: ${layout.projection.hiddenObjectIds.join(", ")}`] : []),
             ...(layout.projection.excludedObjectIds.length ? [`Excluded objects: ${layout.projection.excludedObjectIds.join(", ")}`] : []),

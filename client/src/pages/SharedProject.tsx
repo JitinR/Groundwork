@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ApiError, getSharedProject, getShareDecision, recordShareDecision } from "../api";
+import { ApiError, getSharedProject, getShareDecision, recordShareDecision, reviewIssueArtifactUrl } from "../api";
 import { useAuth } from "../auth";
 import { Logo } from "../components/Logo";
 import { Button, Select, Spinner } from "../components/ui";
@@ -8,7 +8,7 @@ import type { CadViewportApi } from "../editor/CadViewport";
 import { download } from "../lib/download";
 import { resolveModelType } from "../lib/modules";
 import type { PresentationApi } from "../lib/presentation";
-import type { CameraWaypoint, CommunityDesign, Design, InfraDesign, InfraKind, ProjectShareDecision, SharedProject as SharedProjectData } from "../types";
+import type { CameraWaypoint, CommunityDesign, Design, InfraDesign, InfraKind, ProjectReviewIssue, ProjectShareDecision, SharedProject as SharedProjectData } from "../types";
 import { PROJECT_TYPE_LABELS } from "../types";
 import "./shared-project.css";
 
@@ -18,7 +18,12 @@ const InfraScene = lazy(() => import("../editor/InfraScene").then((module) => ({
 const CadViewport = lazy(() => import("../editor/CadViewport").then((module) => ({ default: module.CadViewport })));
 const noop = () => undefined;
 type Preview = { kind: "house"; design: Design } | { kind: "cad"; design: Design; objectCount: number; levelCount: number } | { kind: "community"; design: CommunityDesign } | { kind: "infra"; design: InfraDesign } | { kind: "empty"; message: string } | { kind: "unavailable"; message: string };
-type SharedState = { token: string; project: SharedProjectData | null; error: string };
+type SharedResult = {
+  viewKey: string;
+  project?: SharedProjectData;
+  error?: string;
+  signInRequired?: boolean;
+};
 type Detail = { label: string; value: string };
 const infraTypes: InfraKind[] = ["highway", "airport", "ports", "dams"];
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -125,13 +130,38 @@ function ModelIcon() {
 
 type ReviewState = { kind: "loading" | "ready" } | { kind: "recorded"; decision: ProjectShareDecision } | { kind: "unavailable"; message: string; canRetry: boolean };
 
-function MemberReview({ token, accountId, reviewer, revision }: { token: string; accountId: string; reviewer: string; revision: number }) {
+function IssuedDrawingFiles({ token, issue, canDownload }: { token: string; issue: ProjectReviewIssue; canDownload: boolean }) {
+  return <div className="shared-project__issued-files">
+    <p className="font-medium">Issued files</p>
+    <ul aria-label="Issued PDF and DXF">
+      {issue.artifacts.map(file => <li key={file.kind}>
+        {canDownload ? <a className="underline" href={reviewIssueArtifactUrl(token, file.kind)} download={file.name}>{file.name}</a> : <span>{file.name}</span>}
+        <span className="text-xs">{formatNumber(file.byteLength / 1024)} KiB</span>
+      </li>)}
+    </ul>
+    {Boolean(issue.warnings?.length) && <details>
+      <summary>Drawing scope and warnings</summary>
+      <ul className="list-disc space-y-1 pl-4">{issue.warnings?.map(warning => <li key={warning}>{warning}</li>)}</ul>
+    </details>}
+    <details>
+      <summary>SHA-256 checksums</summary>
+      {canDownload && <a className="underline" href={reviewIssueArtifactUrl(token, "manifest")} download="groundwork-issue-manifest.json">Download issue manifest</a>}
+      <dl>
+        <div><dt>Issue manifest</dt><dd><code>{issue.manifestSha256}</code></dd></div>
+        {issue.artifacts.map(file => <div key={file.kind}><dt>{file.name}</dt><dd><code>{file.sha256}</code></dd></div>)}
+      </dl>
+    </details>
+  </div>;
+}
+
+function MemberReview({ token, accountId, reviewer, revision, issue }: { token: string; accountId: string; reviewer: string; revision: number; issue?: ProjectReviewIssue }) {
   const [state, setState] = useState<ReviewState>({ kind: "loading" });
   const [selection, setSelection] = useState<ProjectShareDecision["decision"] | "">("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const lifecycle = useRef<AbortController | null>(null);
+  const manifestSha256 = issue?.manifestSha256;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -140,14 +170,16 @@ function MemberReview({ token, accountId, reviewer, revision }: { token: string;
     setError("");
     void getShareDecision(token, accountId, controller.signal).then(result => {
       if (controller.signal.aborted) return;
-      if (result.revision !== revision) setState({ kind: "unavailable", message: "Reload the share link to review its saved revision.", canRetry: false });
+      if (result.revision !== revision || (result.manifestSha256 ?? undefined) !== manifestSha256 || (result.decision && (result.decision.manifestSha256 ?? undefined) !== manifestSha256)) {
+        setState({ kind: "unavailable", message: "Reload the share link to verify its saved revision and issued files.", canRetry: false });
+      }
       else setState(result.decision ? { kind: "recorded", decision: result.decision } : { kind: "ready" });
     }).catch((err: unknown) => {
       if (controller.signal.aborted) return;
       setState({ kind: "unavailable", message: err instanceof Error ? err.message : "Could not check review access.", canRetry: !(err instanceof ApiError && [401, 403, 404, 409].includes(err.status)) });
     });
     return () => controller.abort();
-  }, [accountId, attempt, revision, token]);
+  }, [accountId, attempt, manifestSha256, revision, token]);
 
   async function submit() {
     const controller = lifecycle.current;
@@ -155,8 +187,13 @@ function MemberReview({ token, accountId, reviewer, revision }: { token: string;
     setPending(true);
     setError("");
     try {
-      const result = await recordShareDecision(token, accountId, revision, selection, controller.signal);
-      if (!controller.signal.aborted) setState({ kind: "recorded", decision: result.decision });
+      const result = await recordShareDecision(token, accountId, revision, selection, controller.signal, manifestSha256);
+      if (controller.signal.aborted) return;
+      if (result.decision.revision !== revision || (result.decision.manifestSha256 ?? undefined) !== manifestSha256) {
+        setState({ kind: "unavailable", message: "Reload the link to check the recorded decision against this issue.", canRetry: false });
+      } else {
+        setState({ kind: "recorded", decision: result.decision });
+      }
     } catch (err) {
       if (controller.signal.aborted) return;
       if (err instanceof ApiError && err.code === "REVIEW_DECISION_EXISTS") setAttempt(value => value + 1);
@@ -167,27 +204,32 @@ function MemberReview({ token, accountId, reviewer, revision }: { token: string;
     }
   }
 
-  if (state.kind === "loading") return <p role="status">Checking review access…</p>;
-  if (state.kind === "unavailable") return <div><p role="status">{state.message}</p>{state.canRetry && <Button className="mt-2" size="sm" variant="outline" onClick={() => setAttempt(value => value + 1)}>Retry</Button>}</div>;
-  if (state.kind === "recorded") return <div role="status"><p className="font-semibold">{state.decision.decision === "approved" ? "Approved" : "Changes requested"}</p><p>Recorded by {state.decision.reviewerName} on {formatDate(state.decision.decidedAt)} for revision {state.decision.revision}.</p></div>;
-  return <form className="space-y-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
-    <p>The project owner will see your decision and reviewer name ({reviewer}). Each reviewer can record one decision for this link.</p>
-    <Select label="Decision for this revision" disabled={pending} value={selection} onChange={event => setSelection(event.target.value as typeof selection)}>
-      <option value="">Choose a decision</option>
-      <option value="approved">Approve</option>
-      <option value="changes_requested">Request changes</option>
-    </Select>
-    {error && <p role="alert">{error}</p>}
-    <Button type="submit" size="sm" disabled={!selection} loading={pending}>Record decision</Button>
-  </form>;
+  return <>
+    {issue && <IssuedDrawingFiles token={token} issue={issue} canDownload={state.kind === "recorded" || state.kind === "ready"} />}
+    {state.kind === "loading" && <p role="status">Checking review access…</p>}
+    {state.kind === "unavailable" && <div><p role="status">{state.message}</p>{state.canRetry && <Button className="mt-2" size="sm" variant="outline" onClick={() => setAttempt(value => value + 1)}>Retry</Button>}</div>}
+    {state.kind === "recorded" && <div role="status"><p className="font-semibold">{state.decision.decision === "approved" ? "Approved" : "Changes requested"}</p><p>Recorded by {state.decision.reviewerName} on {formatDate(state.decision.decidedAt)} for {issue ? "the issued files on " : "the model on "}revision {state.decision.revision}.</p></div>}
+    {state.kind === "ready" && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <p>{issue ? "Your decision applies to the PDF and DXF listed above." : "Your decision applies to the saved model."} The owner will see your decision and name ({reviewer}).</p>
+      <Select label={issue ? "Decision for these issued files" : "Decision for this revision"} disabled={pending} value={selection} onChange={event => setSelection(event.target.value as typeof selection)}>
+        <option value="">Choose a decision</option>
+        <option value="approved">Approve</option>
+        <option value="changes_requested">Request changes</option>
+      </Select>
+      {error && <p role="alert">{error}</p>}
+      <Button type="submit" size="sm" disabled={!selection} loading={pending}>Record decision</Button>
+    </form>}
+  </>;
 }
 
-function RevisionReview({ token, revision }: { token: string; revision: number }) {
+function RevisionReview({ token, revision, issue }: { token: string; revision: number; issue?: ProjectReviewIssue }) {
   const { user, status } = useAuth();
+  const canCheckAccess = status === "authenticated" && user;
   return <section className="shared-project__detail-card" aria-label="Revision review">
-    <h2>Review revision {revision}</h2>
+    <h2>{issue ? "Review drawing issue" : "Review saved model"} · revision {revision}</h2>
+    {issue && !canCheckAccess && <IssuedDrawingFiles token={token} issue={issue} canDownload={false} />}
     {status === "checking" ? <p role="status">Checking your sign-in…</p>
-      : status === "authenticated" && user ? <MemberReview key={`${token}-${user.id}-${revision}`} token={token} accountId={user.id} reviewer={user.username || `Reviewer ${user.id.slice(0, 12)}`} revision={revision} />
+      : canCheckAccess ? <MemberReview key={`${token}-${user.id}-${revision}-${issue?.manifestSha256 ?? "model"}`} token={token} accountId={user.id} reviewer={user.username || `Reviewer ${user.id.slice(0, 12)}`} revision={revision} issue={issue} />
       : status === "unavailable" ? <p role="status">Reload this page to check your sign-in.</p>
       : <p>Project members can <Link to="/login" target="_blank" rel="noopener noreferrer" className="underline">open sign-in in a new tab</Link>, then reload this review to record a decision.</p>}
   </section>;
@@ -195,47 +237,59 @@ function RevisionReview({ token, revision }: { token: string; revision: number }
 
 export function SharedProject() {
   const { token = "" } = useParams<{ token: string }>();
-  const [state, setState] = useState<SharedState>({ token: "", project: null, error: "" });
+  const { user, status, signingOut } = useAuth();
+  const accountId = status === "authenticated" && !signingOut ? user?.id : undefined;
+  const viewKey = `${token}:${signingOut ? "signing-out" : accountId ?? status}`;
+  const [state, setState] = useState<SharedResult | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState("");
   const viewerRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef<PresentationApi | null>(null);
   const [cadApi, setCadApi] = useState<CadViewportApi | null>(null);
   const homeRef = useRef<CameraWaypoint | null>(null);
-  const project = state.token === token ? state.project : null;
-  const error = state.token === token ? state.error : "";
+  const currentResult = state?.viewKey === viewKey ? state : null;
+  const project = currentResult?.project;
+  const error = currentResult?.error;
+  const signInRequired = currentResult?.signInRequired;
   const preview = useMemo(() => project ? previewFor(project) : null, [project]);
   const details = useMemo(() => preview ? detailsFor(preview) : [], [preview]);
 
   useEffect(() => {
-    let active = true;
     apiRef.current = null;
     homeRef.current = null;
     setCameraReady(false);
     setCameraError("");
-    setState({ token, project: null, error: "" });
-    if (!token) { setState({ token, project: null, error: "This share link is missing its access token." }); return; }
-    void getSharedProject(token).then((next) => {
-      if (!active) return;
-      if (!finite(next.expiresAt) || next.expiresAt * 1000 <= Date.now()) setState({ token, project: null, error: "This share link has expired. Ask the project owner for a new link." });
-      else setState({ token, project: next, error: "" });
+    if (!token) { setState({ viewKey, error: "This share link is missing its access token." }); return; }
+    if (status === "checking" || signingOut) return;
+    const controller = new AbortController();
+    void getSharedProject(token, accountId, controller.signal).then((next) => {
+      if (controller.signal.aborted) return;
+      if (!finite(next.expiresAt) || next.expiresAt * 1000 <= Date.now()) {
+        setState({ viewKey, error: "This share link has expired. Ask the project owner for a new link." });
+      } else if (next.scope === "organization" && !accountId) {
+        setState({ viewKey, signInRequired: true });
+      } else {
+        setState({ viewKey, project: next });
+      }
     }).catch((err: unknown) => {
-      if (active) setState({ token, project: null, error: err instanceof Error ? err.message : "This share link is unavailable." });
+      if (controller.signal.aborted) return;
+      if (err instanceof ApiError && err.code === "REVIEW_SIGN_IN_REQUIRED") setState({ viewKey, signInRequired: true });
+      else setState({ viewKey, error: err instanceof Error ? err.message : "This share link is unavailable." });
     });
-    return () => { active = false; };
-  }, [token]);
+    return () => controller.abort();
+  }, [accountId, signingOut, status, token, viewKey]);
 
   useEffect(() => {
     if (!project) return;
     let timer = 0;
     const checkExpiry = () => {
       const remaining = project.expiresAt * 1000 - Date.now();
-      if (remaining <= 0) setState({ token, project: null, error: "This share link has expired. Ask the project owner for a new link." });
+      if (remaining <= 0) setState({ viewKey, error: "This share link has expired. Ask the project owner for a new link." });
       else timer = window.setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647));
     };
     checkExpiry();
     return () => window.clearTimeout(timer);
-  }, [project, token]);
+  }, [project, viewKey]);
 
   const onPresentationReady = useCallback((api: PresentationApi | null) => {
     apiRef.current = api;
@@ -291,7 +345,8 @@ export function SharedProject() {
   return <div className="shared-project">
     <a href="#shared-project-content" className="gw-skip-link">Skip to project</a>
     <header className="shared-project__header"><Link to="/" aria-label="Groundwork home"><Logo /></Link><Link to="/" className="shared-project__home-link">Back to home <span aria-hidden="true">↗</span></Link></header>
-    {!project && !error ? <main id="shared-project-content" className="shared-project__status" aria-busy="true"><div><Spinner className="h-7 w-7" /><p className="gw-kicker">Opening shared project</p><h1>A closer look, together.</h1><p>Loading the project and its saved model.</p></div></main>
+    {signInRequired ? <main id="shared-project-content" className="shared-project__status"><div><ModelIcon /><h1>Sign in to open this drawing issue</h1><p>Use an account that belongs to the organization that issued these files. Return here and reload after signing in.</p><Link to="/login" target="_blank" rel="noopener noreferrer" className="gw-link-button gw-button-primary">Open sign-in in a new tab</Link></div></main>
+      : !project && !error ? <main id="shared-project-content" className="shared-project__status" aria-busy="true"><div><Spinner className="h-7 w-7" /><p className="gw-kicker">Opening shared project</p><h1>A closer look, together.</h1><p>Loading the project and its saved model.</p></div></main>
       : error ? <main id="shared-project-content" className="shared-project__status"><div><ModelIcon /><p className="gw-kicker">Shared project</p><h1>Share link unavailable</h1><p role="alert">{error}</p><Link to="/" className="gw-link-button gw-button-primary">Return to Groundwork <span aria-hidden="true">↗</span></Link></div></main>
       : project && preview ? <main id="shared-project-content" className="shared-project__main">
         <div className="shared-project__intro"><div><p className="gw-kicker">Groundwork / shared project</p><h1>{project.name}</h1><p>{PROJECT_TYPE_LABELS[project.projectType] ?? project.projectType}<span aria-hidden="true"> · </span>{project.pinnedRevision == null ? "Live view of the current saved project" : `Saved revision ${project.pinnedRevision}`}</p></div><span className="shared-project__readonly"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M5 7V5a3 3 0 0 1 6 0v2M4 7h8v7H4V7Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" /></svg> Read only</span></div>
@@ -323,7 +378,7 @@ export function SharedProject() {
           </section>
           <aside className="shared-project__details" aria-label="Project details"><section className="shared-project__detail-card"><p className="gw-kicker">The project at a glance</p><h2>Design overview</h2><dl><div><dt>Project type</dt><dd>{PROJECT_TYPE_LABELS[project.projectType] ?? project.projectType}</dd></div>{preview.kind === "house" && finite(project.widthMm) && finite(project.depthMm) && <div><dt>Room dimensions</dt><dd>{formatNumber(project.widthMm / 1000)} × {formatNumber(project.depthMm / 1000)} m</dd></div>}<div><dt>Last updated</dt><dd>{formatDate(project.updatedAt)}</dd></div></dl></section>
             {details.length > 0 && <section className="shared-project__detail-card"><p className="gw-kicker">Saved model</p><h2>In the details</h2><dl>{details.map((detail) => <div key={detail.label}><dt>{detail.label}</dt><dd>{detail.value}</dd></div>)}</dl></section>}
-            {project.pinnedRevision != null && record(project.design) && Object.keys(project.design).length > 0 && <RevisionReview token={token} revision={project.pinnedRevision} />}
+            {project.pinnedRevision != null && project.reviewable !== false && preview.kind !== "empty" && preview.kind !== "unavailable" && <RevisionReview token={token} revision={project.pinnedRevision} issue={project.issue} />}
             <div className="shared-project__access-note"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" aria-hidden="true"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Zm-3 9 2 2 4-4" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg><div><h3>Made for viewing</h3><p>Explore the saved design and its details. Project editing is available to the owner and their team.</p><p>Access expires {formatDate(project.expiresAt)}.</p></div></div>
           </aside>
         </div>

@@ -78,6 +78,25 @@ template is a single-member assessment, not an inferred whole-building model.
 Existing civil, structural frame, load and design-code workbenches remain in Project
 modules/Engineering for their declared supported scopes and authored inputs.
 
+The member template uses local X from fixed start to free end. Positive axial
+load is tension. Positive transverse load points up for a beam and opposite to
+the object's local horizontal X for a column. The export records the template
+version, authored values, SI frame input, source element and model revision.
+Changing the draft loads, support declaration or basis marks the previous result
+historical until recalculation. Reports from the previous axes remain readable
+with a recalculation notice. Linear response excludes yielding and buckling.
+
+The synthetic member reference tests apply 15 kN axial and −6 kN transverse end
+loads to 4 m members with 200 GPa elastic modulus. A rectangular beam and column
+both produce 0.0025 mm axial and −0.4 mm transverse tip movement. A circular
+column with 400 mm diameter produces approximately 0.0023873 mm axial and
+−0.5092958 mm transverse tip movement. Tests use the independently integrated
+relations `PL/(EA)` and `QL³/(3EI)` and check support equilibrium, explicit zero,
+incomplete inputs, captured provenance and geometry revision changes. These
+fixtures use small-displacement prismatic members and a single fixed restraint.
+Professional project verification remains subject to the actual geometry,
+material, loading and governing checks. [MIT axial reference](https://ocw.mit.edu/courses/16-001-unified-engineering-materials-and-structures-fall-2021/mit16_001_f21_lec08.pdf) · [MIT beam reference](https://ocw.mit.edu/courses/2-002-mechanics-and-materials-ii-spring-2004/bc25a56b5a91ad29ca5c7419616686f7_lec2.pdf)
+
 Geometry changes update lightweight quantities and invalidate dependent results.
 Expensive calculations run after editing by explicit request. Geometry and engineering
 inputs are separate. Current/historical/incomplete/unsupported states are distinct;

@@ -124,10 +124,24 @@ CREATE TABLE IF NOT EXISTS project_share_links (
   revoked_at  INTEGER,
   created_at  INTEGER NOT NULL,
   pinned_revision INTEGER,
-  pinned_project TEXT
+  pinned_project TEXT,
+  organization_id TEXT REFERENCES organizations(id) ON DELETE CASCADE
+    CHECK (organization_id IS NULL OR (pinned_revision IS NOT NULL AND pinned_project IS NOT NULL))
 );
 
 CREATE INDEX IF NOT EXISTS idx_project_share_links_project ON project_share_links(project_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS project_share_issues (
+  link_id         TEXT PRIMARY KEY REFERENCES project_share_links(id) ON DELETE CASCADE,
+  manifest_sha256 TEXT NOT NULL CHECK(length(manifest_sha256) = 64 AND manifest_sha256 NOT GLOB '*[^a-f0-9]*'),
+  manifest_json   TEXT NOT NULL,
+  pdf_encrypted   TEXT NOT NULL,
+  dxf_encrypted   TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_project_share_issues_manifest ON project_share_issues(manifest_sha256);
+CREATE TRIGGER IF NOT EXISTS immutable_project_share_issue
+  BEFORE UPDATE ON project_share_issues
+  BEGIN SELECT RAISE(ABORT, 'Issued review artifacts cannot be changed'); END;
 
 CREATE TABLE IF NOT EXISTS project_share_decisions (
   link_id      TEXT NOT NULL REFERENCES project_share_links(id) ON DELETE CASCADE,
@@ -136,6 +150,7 @@ CREATE TABLE IF NOT EXISTS project_share_decisions (
   revision     INTEGER NOT NULL CHECK(revision >= 0),
   decision     TEXT NOT NULL CHECK(decision IN ('approved', 'changes_requested')),
   decided_at   INTEGER NOT NULL,
+  manifest_sha256 TEXT REFERENCES project_share_issues(manifest_sha256) ON DELETE CASCADE,
   PRIMARY KEY(link_id, actor_id)
 );
 
@@ -631,6 +646,23 @@ raw.exec("CREATE INDEX IF NOT EXISTS idx_projects_organization ON projects(organ
 const shareLinkColumns = (raw.prepare("PRAGMA table_info(project_share_links)").all() as { name: string }[]).map((column) => column.name);
 if (!shareLinkColumns.includes("pinned_revision")) raw.exec("ALTER TABLE project_share_links ADD COLUMN pinned_revision INTEGER;");
 if (!shareLinkColumns.includes("pinned_project")) raw.exec("ALTER TABLE project_share_links ADD COLUMN pinned_project TEXT;");
+if (!shareLinkColumns.includes("organization_id")) {
+  raw.exec(`ALTER TABLE project_share_links ADD COLUMN organization_id TEXT REFERENCES organizations(id) ON DELETE CASCADE
+    CHECK (organization_id IS NULL OR (pinned_revision IS NOT NULL AND pinned_project IS NOT NULL));`);
+}
+raw.exec(`CREATE INDEX IF NOT EXISTS idx_project_share_links_organization ON project_share_links(organization_id) WHERE organization_id IS NOT NULL;
+  CREATE TRIGGER IF NOT EXISTS immutable_project_share_scope
+  BEFORE UPDATE OF organization_id ON project_share_links
+  WHEN NEW.organization_id IS NOT OLD.organization_id
+  BEGIN SELECT RAISE(ABORT, 'The organization scope of a review link cannot be changed'); END;`);
+const shareDecisionColumns = (raw.prepare("PRAGMA table_info(project_share_decisions)").all() as { name: string }[]).map((column) => column.name);
+if (!shareDecisionColumns.includes("manifest_sha256")) {
+  raw.exec("ALTER TABLE project_share_decisions ADD COLUMN manifest_sha256 TEXT REFERENCES project_share_issues(manifest_sha256) ON DELETE CASCADE;");
+}
+raw.exec(`CREATE TRIGGER IF NOT EXISTS bind_share_decision_issue
+  BEFORE INSERT ON project_share_decisions
+  WHEN NEW.manifest_sha256 IS NOT (SELECT manifest_sha256 FROM project_share_issues WHERE link_id = NEW.link_id)
+  BEGIN SELECT RAISE(ABORT, 'The review decision must match the issued artifact manifest'); END;`);
 const flowCols = (raw.prepare("PRAGMA table_info(organization_sso_flows)").all() as { name: string }[]).map((column) => column.name);
 if (!flowCols.includes("linking_user_id")) raw.exec("ALTER TABLE organization_sso_flows ADD COLUMN linking_user_id TEXT REFERENCES users(id) ON DELETE CASCADE;");
 const ssoCols = (raw.prepare("PRAGMA table_info(organization_sso)").all() as { name: string }[]).map((column) => column.name);

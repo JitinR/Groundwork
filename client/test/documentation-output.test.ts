@@ -7,7 +7,8 @@ import { buildSheetPdf, prepareReviewSheetPdf } from "../src/lib/sheets";
 import { createCadObject } from "../src/lib/cadModel";
 import { defaultCommunity, defaultUnderground } from "../src/lib/community";
 import { defaultInfra } from "../src/lib/infra";
-import { buildSavedReviewPackage } from "../src/lib/reviewPackage";
+import { buildRetainedIssueArchive, buildSavedReviewFiles, buildSavedReviewPackage, encodeDrawingIssue, REVIEW_ISSUE_MAX_BYTES, reviewFileStem } from "../src/lib/reviewPackage";
+import { DEFAULT_TECHNICAL_GRAPHICS, formatDimensionMetres } from "../src/lib/technicalGraphics";
 
 test("review package binds the two export files to the saved revision and records file checksums", async () => {
   const savedAt = "2026-11-30T12:00:00.000Z";
@@ -29,6 +30,36 @@ test("review package binds the two export files to the saved revision and record
     const bytes = typeof file.content === "string" ? Buffer.from(file.content) : Buffer.from(await file.content.arrayBuffer());
     assert.deepEqual(manifest.artifacts[index], { name: file.name, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
   }
+});
+
+test("drawing publication encodes the same vector PDF and DXF files shown in the preflight", async () => {
+  const project = { design: defaultDesign(), name: "– Measured apartment", revision: 4, updatedAt: Date.parse("2026-11-30T12:00:00Z") / 1000 };
+  const candidate = await buildSavedReviewFiles(project, reviewFileStem(project.name));
+  const issue = await encodeDrawingIssue(candidate);
+  assert.deepEqual(issue.artifacts.map(artifact => [artifact.kind, artifact.name]), [
+    ["pdf", "measured-apartment-review-sheets.pdf"], ["dxf", "measured-apartment.dxf"],
+  ]);
+  for (const [index, file] of issue.artifacts.entries()) {
+    const bytes = Buffer.from(file.base64, "base64");
+    assert.equal(bytes.length, candidate.artifacts[index].byteLength);
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), file.sha256);
+  }
+  await assert.rejects(encodeDrawingIssue({ ...candidate, artifacts: candidate.artifacts.map(file => ({ ...file, byteLength: REVIEW_ISSUE_MAX_BYTES })) }), /2\.5 MiB/);
+});
+
+test("the retained drawing archive checks exact file and manifest digests before including decisions", async () => {
+  const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+  const files = { pdf: "%PDF-1.7 fixture", dxf: "0\nSECTION\n", manifest: '{"revision":4}' };
+  const manifestSha256 = sha(files.manifest);
+  const issue = { manifestSha256, artifacts: (["pdf", "dxf"] as const).map(kind => ({ kind, name: `apartment.${kind}`, byteLength: Buffer.byteLength(files[kind]), sha256: sha(files[kind]) })) };
+  const decision = { manifestSha256, reviewerId: "member", reviewerName: "Reviewer", revision: 4, decision: "approved" as const, decidedAt: 100 };
+  const other = { ...decision, manifestSha256: "another-manifest" };
+  const load = async (kind: keyof typeof files) => new Blob([files[kind]]);
+  const entries = await buildRetainedIssueArchive(issue, [decision, other], load);
+  assert.deepEqual(entries.map(file => file.name), ["apartment.pdf", "apartment.dxf", "groundwork-issue-manifest.json", "groundwork-issue-decisions.json"]);
+  assert.deepEqual(JSON.parse(String(entries[3].content)), { manifestSha256, decisions: [decision] });
+  await assert.rejects(buildRetainedIssueArchive(issue, [decision], kind => kind === "manifest" ? Promise.resolve(new Blob([files.manifest + "\n"])) : load(kind)), /checksum does not match groundwork-issue-manifest/);
+  await assert.rejects(buildRetainedIssueArchive(issue, [decision], kind => kind === "dxf" ? Promise.resolve(new Blob(["0\nSectION\n"])) : load(kind)), /checksum does not match apartment\.dxf/);
 });
 
 // Inspect the final PDF's page objects and referenced streams rather than renderer internals.
@@ -171,6 +202,53 @@ test("a known ten-metre CAD edge prints at 100 millimetres at 1:100 without page
   assert.deepEqual(design, before);
 });
 
+test("measured plan extents change with the saved level geometry at the same physical scale", () => {
+  const ground = { id: "ground", name: "Ground", elevation: 0, floorHeight: 3 };
+  const upper = { ...ground, id: "upper", name: "Upper", elevation: 3 };
+  const design = cadDrawing({ levelId: ground.id });
+  const wall = { ...createCadObject("wall", ground), id: "ground-run", w: 10, d: 2 };
+  design.cad = { version: 1, revision: 1, levels: [ground, upper] };
+  design.drafts = [wall, { ...createCadObject("wall", upper), id: "upper-run", w: 25, d: 9 }];
+  const [original] = pdfPages(buildSheetPdf("Ground reference", design));
+  assert.ok(original.includes("PROJECTED GEOMETRY EXTENTS | width 10.00 m | depth 2.00 m"));
+  assert.ok(!original.includes("% CAD object upper-run"));
+  close(paperMillimetres(span(drawnPoints(original, wall.id), "x")), 100);
+
+  const next = structuredClone(design);
+  next.drafts![0].w = 10.5;
+  const [revised] = pdfPages(buildSheetPdf("Ground reference", next));
+  assert.ok(revised.includes("PROJECTED GEOMETRY EXTENTS | width 10.50 m | depth 2.00 m"));
+  assert.ok(!revised.includes("width 10.00 m"));
+  close(paperMillimetres(span(drawnPoints(revised, wall.id), "x")), 105);
+  assert.ok(original.includes("width 10.00 m"));
+});
+
+test("PDF uses the actual rotated dimension span and the configured annotation units", () => {
+  const design = cadDrawing();
+  design.technicalGraphics = {
+    ...DEFAULT_TECHNICAL_GRAPHICS,
+    dimensionStyle: { ...DEFAULT_TECHNICAL_GRAPHICS.dimensionStyle, units: "mm", precision: 0 },
+  };
+  const dimension = { ...createCadObject("dimension"), id: "angled-run", x: 7, z: 2, w: 4.75, rotationDeg: 30, label: "obsolete length" };
+  design.drafts!.push(dimension);
+  const pages = pdfPages(buildSheetPdf("Measured annotations", design));
+  const [drawing] = pages, lines = drawing.split("\n");
+  const lineIndex = lines.indexOf("% CAD dimension angled-run");
+  const points = [...lines[lineIndex + 1].matchAll(/(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?) [ml]/g)].map(match => [Number(match[1]), Number(match[2])]);
+  assert.equal(points.length, 2);
+  close(paperMillimetres(Math.hypot(points[1][0] - points[0][0], points[1][1] - points[0][1])), 47.5);
+  assert.ok(drawing.includes("(4750 mm)"));
+  assert.ok(drawing.includes("PROJECTED GEOMETRY EXTENTS | width 10000 mm | depth 2000 mm"));
+  assert.ok(!drawing.includes("obsolete length"));
+  assert.ok(pages.some(page => page.includes("PDF dimension labels use measured lengths")));
+});
+
+test("imperial PDF and DXF dimension formatting carries a rounded twelve inches into feet", () => {
+  const style = { ...DEFAULT_TECHNICAL_GRAPHICS.dimensionStyle, units: "ft-in" as const, precision: 2 };
+  assert.equal(formatDimensionMetres(35.999 * 0.0254, style), `3'-0.00"`);
+  assert.equal(formatDimensionMetres(35.994 * 0.0254, style), `2'-11.99"`);
+});
+
 test("cardinal orientation and elevation change the actual projected PDF geometry", () => {
   const east = pdfPages(buildSheetPdf("East plan", cadDrawing({ orientation: "east" })))[0];
   const eastPoints = drawnPoints(east, "measured-wall");
@@ -285,6 +363,19 @@ test("an untouched community does not publish default dimensions as a modeled ta
   assert.ok(pages.some(page => page.includes("No tower has been added")));
   assert.ok(pages.some(page => page.includes("No stored occurrence counts or measured geometry inputs")));
   assert.ok(!pages.some(page => /PLANNING ESTIMATES - UNCONFIRMED|Site rectangle input|1 levels/.test(page)));
+});
+
+test("community review PDF separates the parking target from the outlines that fit the plot", () => {
+  const design = defaultDesign();
+  const community = defaultCommunity("residential");
+  community.land = { width: 8, depth: 12, unit: "m" };
+  community.parking = { mode: "surface", surfaceBays: 40 };
+  design.community = community;
+  const pages = pdfPages(buildSheetPdf("Parking concept", design));
+  const plan = pages.find(page => page.includes("SURFACE PARKING 4 / 40 target bays"));
+  assert.ok(plan);
+  assert.ok(pages.some(page => page.includes("Surface parking target") && page.includes("(40 bays)") &&
+    page.includes("Modeled surface parking") && page.includes("(4 bays)")));
 });
 
 test("starter infrastructure quantities and geometry are withheld until the model is generated", () => {

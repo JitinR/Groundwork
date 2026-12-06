@@ -50,8 +50,9 @@ async function run() {
     const { postgresMigrationSql } = await load('server/src/postgresDatabase.ts');
     await engine.exec(await postgresMigrationSql());
     await engine.exec('SET ROLE groundwork_runtime');
-    const [{ app }, { db, now }, { hashPassword }] = await Promise.all([
+    const [{ app }, { db, now }, { hashPassword, sha256Hex }, { buildDxf }] = await Promise.all([
       load('server/src/index.ts'), load('server/src/db.ts'), load('server/src/crypto.ts'),
+      load('client/src/lib/dxf.ts'),
     ]);
     database = db;
     server = app.listen(0, '127.0.0.1');
@@ -59,7 +60,7 @@ async function run() {
     const base = `http://127.0.0.1:${server.address().port}`;
     class Client {
       cookies = new Map(); csrf = '';
-      async request(method, endpoint, body, headers = {}) {
+      async request(method, endpoint, body, headers = {}, binary = false) {
         const response = await fetch(base + endpoint, { method,
           headers: { 'content-type': 'application/json', cookie: [...this.cookies].map(([k,v]) => `${k}=${v}`).join('; '), ...(this.csrf ? { 'x-csrf-token': this.csrf } : {}), ...headers },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -67,8 +68,8 @@ async function run() {
         for (const cookie of response.headers.getSetCookie()) {
           const [key,value] = cookie.split(';',1)[0].split('='); this.cookies.set(key,value);
         }
-        const data = await response.json();
-        if (data.csrfToken) this.csrf = data.csrfToken;
+        const data = binary ? Buffer.from(await response.arrayBuffer()) : await response.json();
+        if (!binary && data.csrfToken) this.csrf = data.csrfToken;
         return { status: response.status, data, cacheControl: response.headers.get('cache-control') };
       }
     }
@@ -83,7 +84,8 @@ async function run() {
     const created = await owner.request('POST','/api/projects',{ name:'PostgreSQL project',projectType:'house' });
     assert.equal(created.status,201,JSON.stringify(created.data));
     const id = created.data.id;
-    const design = { version:1, walls:[], rooms:[], note:'private-fixture-design' };
+    const design = { version:1, note:'private-fixture-design', furniture:[],
+      room:{widthMm:4200, depthMm:3600, wallHeightMm:2600, floorColor:'#b3a894', wallColor:'#f4f0ea'} };
     const saved = await owner.request('PATCH',`/api/projects/${id}`,{ designData:JSON.stringify(design),baseRevision:0 });
     assert.equal(saved.status,200,JSON.stringify(saved.data));
     const read = await owner.request('GET',`/api/projects/${id}`,undefined,{ 'X-Groundwork-Account':'pg-owner' });
@@ -94,14 +96,22 @@ async function run() {
     assert(!stored.design_data.includes(design.note));
     const revision = await owner.request('POST',`/api/projects/${id}/revisions`,{ name:'Verified snapshot' });
     assert.equal(revision.status,201,JSON.stringify(revision.data));
-    const link = await owner.request('POST',`/api/projects/${id}/share-links`,{ expiresInHours:1, baseRevision:saved.data.revision });
+    const pdf = Buffer.from('%PDF-1.4\n% isolated review test artifact\n%%EOF\n');
+    const dxf = Buffer.from(buildDxf(design));
+    const issue = { artifacts:[
+      { kind:'pdf', name:'review.pdf', base64:pdf.toString('base64'), sha256:sha256Hex(pdf) },
+      { kind:'dxf', name:'review.dxf', base64:dxf.toString('base64'), sha256:sha256Hex(dxf) },
+    ] };
+    const link = await owner.request('POST',`/api/projects/${id}/share-links`,{ expiresInHours:1, baseRevision:saved.data.revision, issue });
     assert.equal(link.status,201,JSON.stringify(link.data));
+    const manifestSha256 = link.data.issue.manifestSha256;
     const anonymous = new Client();
     const shareUrl = `/api/share/${link.data.token}`;
     const publicRead = await anonymous.request('GET',shareUrl);
     assert.equal(publicRead.status,200);
     assert.equal(publicRead.cacheControl,'private, no-store');
     assert.equal(publicRead.data.pinnedRevision,saved.data.revision);
+    assert.deepEqual(publicRead.data.issue,link.data.issue);
     const changed = await owner.request('PATCH',`/api/projects/${id}`,{
       designData:JSON.stringify({...design, note:'working revision'}), baseRevision:saved.data.revision,
     });
@@ -114,15 +124,19 @@ async function run() {
     assert.equal((await other.request('POST','/api/auth/login',{ email:'pg-other@example.invalid',password })).status,200);
     assert.equal((await other.request('GET',`/api/projects/${id}`)).status,404);
     const decisionUrl = `${shareUrl}/decision`;
-    const approve = { revision:link.data.pinnedRevision, decision:'approved' };
+    const approve = { revision:link.data.pinnedRevision, decision:'approved', manifestSha256 };
     assert.equal((await other.request('POST',decisionUrl,approve)).status,403);
     const collaboration = `/api/collaboration/${id}`;
     assert.equal((await other.request('GET',`${collaboration}/items`)).status,404);
     assert.equal((await owner.request('POST',`${collaboration}/members`,{ identifier:'pg-other@example.invalid',role:'viewer' })).status,201);
     assert.equal((await other.request('GET',`${collaboration}/items`)).status,200);
+    const artifactRead = await other.request('GET',`${shareUrl}/artifacts/dxf`,undefined,{},true);
+    assert.equal(artifactRead.status,200);
+    assert.deepEqual(artifactRead.data,dxf);
+    assert.equal((await other.request('POST',decisionUrl,{ revision:approve.revision,decision:approve.decision })).data.code,'REVIEW_ISSUE_MISMATCH');
     const decision = await other.request('POST',decisionUrl,approve);
     assert.equal(decision.status,201,JSON.stringify(decision.data));
-    assert.deepEqual(decision.data.decision,{ reviewerId:'pg-other',reviewerName:'Reviewer pg-other',revision:approve.revision,decision:'approved',decidedAt:decision.data.decision.decidedAt });
+    assert.deepEqual(decision.data.decision,{ reviewerId:'pg-other',reviewerName:'Reviewer pg-other',revision:approve.revision,decision:'approved',decidedAt:decision.data.decision.decidedAt,manifestSha256 });
     const retried = await other.request('POST',decisionUrl,approve);
     assert.equal(retried.status,200);
     assert.deepEqual(retried.data,decision.data);
@@ -130,12 +144,14 @@ async function run() {
     const readOwn = await other.request('GET',decisionUrl);
     assert.equal(readOwn.status,200);
     assert.equal(readOwn.cacheControl,'private, no-store');
-    assert.deepEqual(readOwn.data,{ revision:approve.revision, decision:decision.data.decision });
+    assert.deepEqual(readOwn.data,{ revision:approve.revision, decision:decision.data.decision, manifestSha256 });
     const linksUrl = `/api/projects/${id}/share-links`;
     assert.equal((await other.request('GET',linksUrl)).status,403);
     const ownerLinks = await owner.request('GET',linksUrl);
     assert.deepEqual(ownerLinks.data.links.find(item => item.id === link.data.id).decisions,[decision.data.decision]);
     await assert.rejects(() => engine.query("UPDATE groundwork.project_share_decisions SET decision='changes_requested'"), /permission denied/);
+    await assert.rejects(() => engine.query("UPDATE groundwork.project_share_issues SET dxf_encrypted='different'"), /permission denied/);
+    await assert.rejects(() => engine.query('DELETE FROM groundwork.project_share_issues'), /permission denied/);
     const copied = await other.request('POST',`/api/projects/${id}/duplicate`,{ name:'Personal draft' });
     assert.equal(copied.status,201);
     assert.deepEqual((await other.request('GET',`/api/projects/${copied.data.id}`)).data.design,design);
@@ -148,12 +164,40 @@ async function run() {
     const revokedRead = await anonymous.request('GET',shareUrl);
     assert.equal(revokedRead.status,404);
     assert.equal(revokedRead.cacheControl,'private, no-store');
+    const retained = await owner.request('GET',`${linksUrl}/${link.data.id}/artifacts/pdf`,undefined,{},true);
+    assert.equal(retained.status,200);
+    assert.deepEqual(retained.data,pdf);
     const historicalLink = (await owner.request('GET',linksUrl)).data.links.find(item => item.id === link.data.id);
     assert.equal(historicalLink.active,false);
     assert.deepEqual(historicalLink.decisions,[decision.data.decision]);
     const artifacts = new FormData(); artifacts.append('kind','geometry'); artifacts.append('file',new Blob(['{"meshes":[]}'],{type:'application/json'}),'scene.json');
     const upload = await fetch(`${base}/api/projects/${id}/workspaces/artifacts`,{method:'POST',headers:{cookie:[...owner.cookies].map(([k,v])=>`${k}=${v}`).join('; '),'x-csrf-token':owner.csrf},body:artifacts});
     assert.equal(upload.status,201,await upload.text());
+    const organization = await owner.request('POST','/api/organizations',{ name:'PostgreSQL review tenant' });
+    assert.equal(organization.status,201);
+    const orgUrl = `/api/organizations/${organization.data.id}`;
+    const bound = await owner.request('POST',`${orgUrl}/projects`,{projectId:id});
+    assert.equal(bound.status,200);
+    assert.deepEqual((await owner.request('GET',linksUrl)).data,{scope:'organization',links:[]});
+    const tenantRevision = (await owner.request('GET',`/api/projects/${id}`)).data.revision;
+    const tenantLink = await owner.request('POST',linksUrl,{baseRevision:tenantRevision,issue});
+    assert.equal(tenantLink.status,201,JSON.stringify(tenantLink.data));
+    assert.equal(tenantLink.data.scope,'organization');
+    const tenantShare = `/api/share/${tenantLink.data.token}`;
+    const tenantApproval = {revision:tenantRevision,decision:'approved',manifestSha256:tenantLink.data.issue.manifestSha256};
+    assert.equal((await anonymous.request('GET',tenantShare)).data.code,'REVIEW_SIGN_IN_REQUIRED');
+    assert.equal((await other.request('GET',tenantShare)).status,404);
+    assert.equal((await other.request('POST',`${tenantShare}/decision`,tenantApproval)).status,404);
+    assert.equal((await owner.request('POST',`${orgUrl}/members`,{identifier:'pg-other@example.invalid',role:'viewer'})).status,201);
+    assert.deepEqual((await other.request('GET',tenantShare)).data.issue,tenantLink.data.issue);
+    assert.deepEqual((await other.request('GET',`${tenantShare}/artifacts/pdf`,undefined,{},true)).data,pdf);
+    assert.equal((await other.request('POST',`${tenantShare}/decision`,tenantApproval)).status,201);
+    assert.equal((await owner.request('DELETE',`${orgUrl}/members/pg-other`)).status,200);
+    assert.equal((await other.request('GET',`${tenantShare}/artifacts/pdf`)).status,404);
+    await assert.rejects(() => engine.query('UPDATE groundwork.project_share_links SET organization_id=NULL WHERE id=$1',[tenantLink.data.id]), /organization scope.*cannot be changed/);
+    assert.equal((await owner.request('DELETE',`${linksUrl}/${tenantLink.data.id}`)).status,200);
+    assert.equal((await owner.request('GET',tenantShare)).status,404);
+    assert.deepEqual((await owner.request('GET',`${linksUrl}/${tenantLink.data.id}/artifacts/pdf`,undefined,{},true)).data,pdf);
     const budgets = await load('server/src/providerBudget.ts');
     const permit = await budgets.admitProviderRequest({userId:'pg-owner',kind:'assistant',tokenBudget:1});
     await budgets.releaseProviderPermit(permit);
@@ -161,7 +205,7 @@ async function run() {
     assert.equal((await owner.request('POST','/api/admin/backups',{})).status,501);
     assert.equal((await owner.request('POST','/api/auth/logout',{})).status,200);
     assert.equal((await owner.request('GET','/api/auth/me')).status,401);
-    console.log('PostgreSQL API checks passed: committed sign-in, encrypted project save/reload, history, sharing, tenant isolation, binary upload, provider budget, audit, managed backup response and logout. All data was synthetic.');
+    console.log('PostgreSQL API checks passed: committed sign-in, encrypted project save/reload, history, personal and organization review issues, tenant isolation, binary upload, provider budget, audit, managed backup response and logout. All data was synthetic.');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
     if (database) await (await import('../server/src/telemetry.ts')).drainTelemetry();

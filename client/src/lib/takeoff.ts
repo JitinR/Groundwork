@@ -1,7 +1,7 @@
 import type { CommunityDesign } from "../types";
 import {
   BASEMENT_RAMP_DECK_M, BASEMENT_RAMP_EDGE_HEIGHT_M, BASEMENT_RAMP_EDGE_WIDTH_M,
-  amenityFootprint, landMeters, pitFootprint, towerMeters, undergroundDepth,
+  amenityFootprint, landMeters, pitFootprint, surfaceParkingBayLayout, towerMeters, undergroundDepth,
   undergroundParkingBayLayout, undergroundRamp,
 } from "./community";
 
@@ -134,7 +134,7 @@ export function computeTakeoff(design: CommunityDesign): TakeoffResult {
   const doors = mainDoors + internalDoors;
 
   /* ----------------------------- Civil / site ----------------------------- */
-  const parkingBays = design.parking.mode === "surface" ? design.parking.surfaceBays : parking.capacity;
+  const parkingBays = design.parking.mode === "surface" ? surfaceParkingBayLayout(design).bays.length : parking.capacity;
   const amenityArea = design.amenities.reduce((area, amenity) => area + amenityFootprint(amenity).area, 0);
   const openArea = Math.max(siteArea - footprint - (ug ? 0 : 0) - amenityArea * 0.5, 0);
   const paving = parkingBays * 12.5 + amenityArea * 0.35 + siteArea * 0.08;
@@ -166,7 +166,7 @@ export function computeTakeoff(design: CommunityDesign): TakeoffResult {
 
     { key: "paving", group: "Site & external", label: "Paving / hardscape", qty: round(paving), unit: "m²", basis: "Parking bays + amenity aprons + circulation" },
     { key: "softscape", group: "Site & external", label: "Softscape / landscaping", qty: round(softscape), unit: "m²", basis: "Amenity greens + open area" },
-    { key: "bays", group: "Site & external", label: "Parking bays", qty: parkingBays, unit: "nos", basis: "Surface + basement bay grid" },
+    { key: "bays", group: "Site & external", label: "Parking bays", qty: parkingBays, unit: "nos", basis: "Modeled surface or basement bay grid" },
 
     { key: "levels", group: "Schedules", label: "Building levels", qty: Math.max(design.levels?.length ?? 0, 1), unit: "levels", basis: "Persisted level schedule" },
     { key: "grid-lines", group: "Schedules", label: "Structural grid lines", qty: design.structuralGrid?.length ?? 0, unit: "nos", basis: "Persisted X/Z grid" },

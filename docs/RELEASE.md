@@ -57,6 +57,30 @@ fingerprints. `release-gate` succeeds only when `verify` and `backup-drill` pass
 No live credentials are needed by CI. Actions are pinned to full official commits;
 see the reviewed pin sources below.
 
+### Drawing issue browser rehearsal
+
+Build the candidate on Node 22. Install the pinned test runner into a temporary
+directory, then run the browser check against the built client and server.
+
+```bash
+npm run build
+review_browser_dir=$(mktemp -d)
+npm install --prefix "$review_browser_dir" --ignore-scripts --no-audit playwright@1.65.2
+export PLAYWRIGHT_BROWSERS_PATH="$review_browser_dir/browsers"
+"$review_browser_dir/node_modules/.bin/playwright" install chromium webkit
+GROUNDWORK_PLAYWRIGHT_MODULE="$review_browser_dir/node_modules/playwright/index.mjs" \
+  GROUNDWORK_REVIEW_EVIDENCE="$review_browser_dir/review-results.json" \
+  GROUNDWORK_REVIEW_CAPACITY_ROUNDS=5 npm run test:review-browser
+```
+
+The runner starts a disposable SQLite service on loopback. Each browser runs five
+owner/reviewer sessions with an offline edit, reconnect, reopen, drawing issue,
+approval, stale-write rejection, restore, revocation and owner archive download.
+It checks the archived file hashes against the issued manifest. The optional
+2,000-object samples record local cold open, warm open and acknowledged save.
+Keep this evidence distinct from hosted, physical Safari and independent practice
+trials.
+
 ## Exact-commit release on Vercel Hobby
 
 The `Release readiness` manual workflow and `npm run release:check` verify that

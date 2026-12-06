@@ -7,7 +7,7 @@ and from full recovery verification.
 
 ## Activation record
 
-The canonical application is `https://secure-nexus-xi.vercel.app/`, with production
+The canonical application is `https://groundwork-phi-two.vercel.app/`, with production
 source on `main` in public repository `JitinR/Groundwork`. Main is protected
 by the required release gate. Production deploys require successful exact-source
 CI. The owner-authorized alert recipient is configured privately; runtime operation
@@ -210,8 +210,17 @@ exact host/port and `BACKUP_RESTORE_ACK=restore-into-empty-isolated-database`.
 Run the same command. It refuses any existing application schema or non-system
 relations, authenticates the complete ciphertext **before** executing the archive,
 restores in one transaction and compares every table's row count, sorted row hash
-and migration versions. It creates only the required NOLOGIN policy role. The
-rehearsal needs sufficient local privileges to create that role and schema.
+and migration versions. It creates the required NOLOGIN policy roles. The
+rehearsal needs sufficient local privileges to create those roles and the schema.
+
+The CI drill uses the current application migration registry and a synthetic
+issued review. After restoring the archive it opens the pinned model, checks
+the named decision against the issue manifest, and decrypts and verifies both
+issued files with the synthetic application's key. It also checks that row
+security is restored and application grants are absent until reconfigured. CI
+records export and restore elapsed time for its small fixture. Determine
+managed recovery times and recovery-point limits separately using a
+representative archive and an isolated managed target.
 
 Never restore an untrusted archive: PostgreSQL archives can execute source SQL.
 The tool only accepts loopback rehearsal destinations and cannot restore directly

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Mesh } from "three";
+import type { InstancedMesh, Mesh } from "three";
 import { defaultDesign, type AssistantAction } from "../src/types";
 import {
-  amenityFootprint, defaultCommunity, defaultUnderground, makeAmenity, undergroundParkingBayLayout,
+  amenityFootprint, defaultCommunity, defaultUnderground, makeAmenity, surfaceParkingBayLayout, undergroundParkingBayLayout,
 } from "../src/lib/community";
 import { applyCommunityAssistantActions, previewAssistantActions } from "../src/lib/assistant";
 import { buildBimExchange } from "../src/lib/bim";
@@ -35,6 +35,38 @@ test("parking capacity in takeoff and exchange counts the clipped modeled layout
 
   community.land.width = 1;
   assert.equal(computeTakeoff(community).summary.parkingBays, 0);
+});
+
+test("surface bay geometry, scene instances and takeoff agree after parcel width changes", async () => {
+  const { Matrix4, Vector3 } = await import("three");
+  const { buildCommunityScene } = await import("../src/editor/CommunityScene");
+  const community = defaultCommunity("residential");
+  community.parking = { mode: "surface", surfaceBays: 40 };
+  community.land = { width: 400, depth: 500, unit: "ft" };
+  assert.equal(surfaceParkingBayLayout(community).bays.length, 40);
+  assert.equal(computeTakeoff(community).summary.parkingBays, 40);
+
+  community.land = { width: 8, depth: 12, unit: "m" };
+  const { requested, bays } = surfaceParkingBayLayout(community);
+  assert.equal(requested, 40);
+  assert.equal(bays.length, 4);
+  assert.equal(computeTakeoff(community).summary.parkingBays, 4);
+  const scene = buildCommunityScene(community);
+  const meshes = scene.getObjectsByProperty("name", "surface-parking-bays") as InstancedMesh[];
+  assert.equal(meshes.reduce((sum, mesh) => sum + mesh.count, 0), 4);
+  const geometry = meshes[0].geometry;
+  geometry.computeBoundingBox();
+  assert.ok(geometry.boundingBox);
+  near(geometry.boundingBox.max.x, 1.25); near(geometry.boundingBox.max.z, 2.5);
+  for (const [index, bay] of bays.entries()) {
+    const matrix = new Matrix4();
+    meshes[index % 2].getMatrixAt(Math.floor(index / 2), matrix);
+    const center = new Vector3().setFromMatrixPosition(matrix);
+    near(center.x, bay.x); near(center.z, bay.z);
+    near(matrix.elements[0], 1); near(matrix.elements[10], 1);
+  }
+  community.land.width = 2;
+  assert.deepEqual(surfaceParkingBayLayout(community), { requested: 40, bays: [] });
 });
 
 test("3D ramp starts on the basement slab, ends at site grade and slopes along travel", async () => {

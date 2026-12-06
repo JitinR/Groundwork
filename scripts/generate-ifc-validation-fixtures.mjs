@@ -34,6 +34,49 @@ const canonical = {
     { id: 'room', guid: ifcSourceGuid('room'), type: 'IfcSpace', bounds: [[0, 6], [0, 4], [0, 2.7]], volume: 6 * 4 * 2.7, volumeTolerance: 1e-6, aggregateStorey: 'Coordination level' },
   ],
 };
-await writeFile(path.join(directory, `${canonical.name}.ifc`), buildIfcStep(design));
-await writeFile(path.join(directory, 'manifest.json'), JSON.stringify({ version: 1, fixtures: [canonical] }, null, 2));
-console.log('Generated synthetic metre/rotation/opening/level/polygon IFC acceptance fixtures.');
+
+// Two 40 × 25 ft floor plates. The upper host moves one foot in the revised issue.
+const groundLevel = { id: 'home-ground-storey', name: 'Ground floor', elevation: 0, floorHeight: 3.2 };
+const upperLevel = { id: 'home-upper-storey', name: 'Upper floor', elevation: 3.2005, floorHeight: 2.8 };
+const groundSlab = { ...createCadObject('slab', groundLevel), id: 'home-ground-slab', w: 12.192, d: 7.62, material: 'Cast concrete' };
+const upperSlab = { ...createCadObject('slab', upperLevel), id: 'home-upper-slab', w: 12.192, d: 7.62, material: 'Cast concrete' };
+const entryDoor = { id: 'home-entry-door', kind: 'door', offsetM: -1.2, widthM: .9, heightM: 2.1, sillM: 0 };
+const upperWindow = { id: 'home-upper-window', kind: 'window', offsetM: -1.2, widthM: 1.2, heightM: 1.1, sillM: 1.05 };
+const upperVoid = { id: 'home-upper-void', kind: 'void', offsetM: 1.3, widthM: .8, heightM: 2, sillM: .15 };
+const groundWall = { ...createCadObject('wall', groundLevel), id: 'home-entry-wall', label: 'Entry wall', x: -2, z: 1.5, w: 6, d: .18, h: 2.8, material: 'Brick', openings: [entryDoor] };
+const upperWall = { ...createCadObject('wall', upperLevel), id: 'home-upper-wall', label: 'Upper partition', x: 2, z: -1, w: 6, d: .18, h: 2.8, rotationDeg: 90, material: 'Timber frame', openings: [upperWindow, upperVoid] };
+groundWall.family.typeParameters = { height: 2.8 };
+upperWall.family.instanceParameters.baseOffset = .2;
+
+const homeProduct = (id, type, storey, bounds, volume, properties = {}) => ({
+  id, guid: ifcSourceGuid(id), type, storey, bounds, volume, volumeTolerance: 1e-6, ...properties,
+});
+
+const home = (revision, moveM) => {
+  const name = `two-storey-home-r${revision}`;
+  const nextDesign = {
+    ...defaultDesign(),
+    drafts: [groundSlab, groundWall, upperSlab, { ...upperWall, x: 2 + moveM }],
+    cad: { version: 1, revision, levels: revision === 1 ? [groundLevel, upperLevel] : [upperLevel, groundLevel] },
+  };
+  const fixture = {
+    name, schema: 'IFC4', units: 'metres', revision, ...(revision > 1 ? { previous: 'two-storey-home-r1' } : {}),
+    storeys: [{ name: 'Coordination level', elevationM: 0 }, { name: 'Ground floor', elevationM: 0 }, { name: 'Upper floor', elevationM: 3.2005 }],
+    products: [
+      homeProduct('home-ground-slab', 'IfcSlab', 'Ground floor', [[-6.096, 6.096], [-3.81, 3.81], [0, .2]], 18.580608, { material: 'Cast concrete' }),
+      homeProduct('home-upper-slab', 'IfcSlab', 'Upper floor', [[-6.096, 6.096], [-3.81, 3.81], [3.2005, 3.4005]], 18.580608, { material: 'Cast concrete' }),
+      homeProduct('home-entry-wall', 'IfcWall', 'Ground floor', [[-5, 1], [1.41, 1.59], [0, 2.8]], 2.6838, { material: 'Brick', openings: [{ id: 'opening:home-entry-door', fillId: 'home-entry-door', offsetM: -1.2, sillM: 0 }] }),
+      homeProduct('home-entry-door', 'IfcDoor', 'Ground floor', [[-3.65, -2.75], [1.41, 1.59], [0, 2.1]], .3402),
+      homeProduct('home-upper-wall', 'IfcWall', 'Upper floor', [[1.91 + moveM, 2.09 + moveM], [-4, 2], [3.4005, 6.2005]], 2.4984, { material: 'Timber frame', openings: [{ id: 'opening:home-upper-window', fillId: 'home-upper-window', offsetM: -1.2, sillM: 1.05 }, { id: 'home-upper-void', offsetM: 1.3, sillM: .15 }] }),
+      homeProduct('home-upper-window', 'IfcWindow', 'Upper floor', [[1.91 + moveM, 2.09 + moveM], [-.4, .8], [4.4505, 5.5505]], .2376),
+    ],
+  };
+  return { fixture, design: nextDesign };
+};
+
+const fixtures = [{ fixture: canonical, design }, home(1, 0), home(2, .3048)];
+for (const { fixture, design: model } of fixtures) {
+  await writeFile(path.join(directory, `${fixture.name}.ifc`), buildIfcStep(model));
+}
+await writeFile(path.join(directory, 'manifest.json'), JSON.stringify({ version: 2, fixtures: fixtures.map(({ fixture }) => fixture) }, null, 2));
+console.log('Generated canonical IFC fixture and a two-storey home before and after a 304.8 mm partition move.');

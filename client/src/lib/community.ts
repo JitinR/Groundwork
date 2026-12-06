@@ -308,6 +308,30 @@ export function undergroundParkingBayLayout(design: CommunityDesign) {
   return { cols, rows, levels, pitchX, pitchZ, capacity: cols * rows * levels };
 }
 
+/** Rectangular surface bay grid in local plot metres, ready for plan or scene rendering. */
+export function surfaceParkingBayLayout(design: Pick<CommunityDesign, "land" | "parking">) {
+  const { parking } = design;
+  const requested = parking.mode === "surface" && Number.isFinite(parking.surfaceBays) ? Math.max(0, Math.floor(parking.surfaceBays)) : 0;
+  const { w: plotWidth, d: plotDepth } = landMeters(design.land);
+  const width = 2.5, depth = 5;
+  const pitchX = 3.1, pitchZ = 5.8;
+  const firstCenter = 3;
+  const positions = (extent: number, size: number, pitch: number) => Number.isFinite(extent)
+    ? Math.max(0, Math.floor((extent - firstCenter - size / 2) / pitch) + 1)
+    : 0;
+  const columns = Math.min(8, positions(plotWidth, width, pitchX));
+  const rows = positions(plotDepth, depth, pitchZ);
+  const modeled = Math.min(requested, columns * rows, 300);
+  const bays = Array.from({ length: modeled }, (_, index) => ({
+    number: index + 1,
+    x: -plotWidth / 2 + firstCenter + index % columns * pitchX,
+    z: plotDepth / 2 - firstCenter - Math.floor(index / columns) * pitchZ,
+    width,
+    depth,
+  }));
+  return { requested, bays };
+}
+
 export const BASEMENT_RAMP_DECK_M = 0.35;
 export const BASEMENT_RAMP_EDGE_WIDTH_M = 0.25;
 export const BASEMENT_RAMP_EDGE_HEIGHT_M = 0.35;

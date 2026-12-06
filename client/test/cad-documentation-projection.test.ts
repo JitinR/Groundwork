@@ -176,6 +176,30 @@ test("visibility, explicit level scope and unsupported curve coverage are return
   assert.deepEqual(design, before);
 });
 
+test("plan dimensions use the authored endpoints while model extents exclude dimension geometry", () => {
+  const wall = { ...createCadObject("wall"), w: 10, d: 2 };
+  const dimension = { ...createCadObject("dimension"), x: 8, z: 4, w: 5, rotationDeg: 90, label: "legacy label" };
+  const design = model(wall, dimension);
+  const before = structuredClone(design);
+  const plan = projectCadDocumentation(design, { kind: "plan", orientation: "north" });
+  bounds(plan.geometryBounds, { minX: -5, maxX: 5, minY: -1, maxY: 1 });
+  bounds(plan.bounds, { minX: -5, maxX: 8, minY: -6.5, maxY: 1 });
+  assert.equal(plan.dimensions.length, 1);
+  const [drawing] = plan.dimensions;
+  assert.equal(drawing.objectId, dimension.id);
+  near(drawing.start.x, 8); near(drawing.start.y, -6.5);
+  near(drawing.end.x, 8); near(drawing.end.y, -1.5);
+  near(drawing.lengthM, 5);
+  assert.ok(plan.warnings.some(warning => warning.includes("PDF dimension labels use measured lengths")));
+  for (const view of [{ kind: "elevation", orientation: "north" }, { kind: "section", orientation: "north", section: { axis: "z", offsetM: 0 } }] as const) {
+    const projection = projectCadDocumentation(design, view);
+    assert.deepEqual(projection.dimensions, []);
+    assert.deepEqual(projection.excludedObjectIds, [dimension.id]);
+    assert.ok(projection.warnings.some(warning => warning.includes("Authored plan dimensions are omitted")));
+  }
+  assert.deepEqual(design, before);
+});
+
 test("the object budget is bounded and a 10,000-object top projection remains supported", () => {
   const base = createCadObject("column"), objects = Array.from({ length: 10_000 }, (_, index) => ({ ...base, id: `column-${index}`, x: index % 100, z: Math.floor(index / 100) }));
   const projection = projectCadDocumentation(model(...objects), { kind: "plan", orientation: "north" });

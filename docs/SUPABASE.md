@@ -43,10 +43,14 @@ The versioned SQL lives in `server/supabase/migrations/`. Migration execution is
 explicit; web startup checks the schema version without running administrator DDL.
 The Supabase integration can also apply the same migration to an empty project.
 
-Apply the pinned-review migration before deploying a build that creates
-revision-pinned links. It adds encrypted snapshots to the existing share records
-and a private decision table. The application runtime can read and record
-decisions. Existing links retain their live-view behavior until expiry or revocation.
+Apply the versioned review migrations through `groundwork_organization_review_v6`
+before deploying a build that publishes review issues. The private issue table
+keeps the exact PDF and DXF encrypted, with a manifest hash captured in the
+revision snapshot and decision receipt. The runtime can read and insert issue
+and decision records. Organization issues require active sign-in and current
+membership for viewing, downloading, or recording a decision. Organization
+administrators can retrieve retained issues after revocation. Moving a personal
+project to an organization revokes its previous personal links.
 
 Before importing, stop every old backend/worker that could write the SQLite
 database. Preserve a verified snapshot of the original database and its matching

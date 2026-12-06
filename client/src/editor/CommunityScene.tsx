@@ -13,7 +13,7 @@ import { addTechnicalEdges, disposeObject3D, material, prism, prismAt } from "..
 import {
   BASEMENT_RAMP_DECK_M, BASEMENT_RAMP_EDGE_HEIGHT_M, BASEMENT_RAMP_EDGE_WIDTH_M,
   amenityFootprint, amenityKind, facadeOption, landMeters, levelsForDesign, pitFootprint,
-  towerMeters, undergroundDepth, undergroundParkingBayLayout, undergroundRamp,
+  surfaceParkingBayLayout, towerMeters, undergroundDepth, undergroundParkingBayLayout, undergroundRamp,
 } from "../lib/community";
 import { buildMapGround } from "../lib/mapGround";
 import { sectionClippingPlanes } from "../lib/section";
@@ -550,26 +550,23 @@ function buildSite(design: CommunityDesign, selectedId?: string | null, visualiz
   const park = design.parking;
   if (park.mode === "underground" && park.underground) {
     g.add(buildUnderground(design));
-  } else if (park.mode === "surface" && park.surfaceBays > 0) {
-    const bays = Math.min(Math.max(park.surfaceBays, 0), 300);
-    const bayW = 2.5;
-    const bayD = 5;
-    const perRow = 8;
-    const bayGeometry = new THREE.BoxGeometry(bayW * 0.8, 0.08, bayD * 0.9);
-    const bayMeshes = [
-      new THREE.InstancedMesh(bayGeometry, material("#90a4ae"), Math.ceil(bays / 2)),
-      new THREE.InstancedMesh(bayGeometry, material("#b0bec5"), Math.floor(bays / 2)),
-    ];
-    const matrix = new THREE.Matrix4();
-    let counts = [0, 0];
-    for (let i = 0; i < bays; i++) {
-      const row = Math.floor(i / perRow);
-      const col = i % perRow;
-      const type = i % 2;
-      matrix.compose(new THREE.Vector3(-halfW + 3 + col * (bayW + 0.6), 0.04, halfD - 3 - row * (bayD + 0.8)), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2), new THREE.Vector3(1, 1, 1));
-      bayMeshes[type].setMatrixAt(counts[type]++, matrix);
+  } else if (park.mode === "surface") {
+    const { bays } = surfaceParkingBayLayout(design);
+    if (bays.length) {
+      const bayGeometry = new THREE.BoxGeometry(bays[0].width, 0.08, bays[0].depth);
+      const bayMeshes = [
+        new THREE.InstancedMesh(bayGeometry, material("#90a4ae"), Math.ceil(bays.length / 2)),
+        new THREE.InstancedMesh(bayGeometry, material("#b0bec5"), Math.floor(bays.length / 2)),
+      ];
+      const matrix = new THREE.Matrix4();
+      bays.forEach((bay, index) => bayMeshes[index % 2].setMatrixAt(Math.floor(index / 2), matrix.makeTranslation(bay.x, 0.04, bay.z)));
+      for (const mesh of bayMeshes) {
+        mesh.name = "surface-parking-bays";
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.userData.noSelect = true;
+        g.add(mesh);
+      }
     }
-    for (const baysMesh of bayMeshes) { baysMesh.instanceMatrix.needsUpdate = true; baysMesh.userData.noSelect = true; g.add(baysMesh); }
   }
 
   /* Amenities on the ground floor */

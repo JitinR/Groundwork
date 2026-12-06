@@ -152,6 +152,26 @@ export interface ProjectRevision {
   createdAt: number;
 }
 
+export interface ReviewIssueArtifact {
+  kind: "pdf" | "dxf";
+  name: string;
+  byteLength: number;
+  sha256: string;
+}
+
+export interface ProjectReviewIssue {
+  manifestSha256: string;
+  artifacts: ReviewIssueArtifact[];
+  warnings?: string[];
+}
+
+export interface ProjectReviewIssueInput {
+  artifacts: (Pick<ReviewIssueArtifact, "kind" | "name" | "sha256"> & { base64: string })[];
+  warnings: string[];
+}
+
+export type ProjectShareScope = "personal" | "organization";
+
 export interface ProjectShareLink {
   id: string;
   expiresAt: number;
@@ -160,6 +180,8 @@ export interface ProjectShareLink {
   active: boolean;
   pinnedRevision: number | null;
   decisions: ProjectShareDecision[];
+  scope?: ProjectShareScope;
+  issue?: ProjectReviewIssue;
 }
 
 export interface ProjectShareDecision {
@@ -168,12 +190,16 @@ export interface ProjectShareDecision {
   revision: number;
   decision: "approved" | "changes_requested";
   decidedAt: number;
+  manifestSha256?: string;
 }
 
 export interface SharedProject extends ProjectDetail {
   readOnly: true;
   expiresAt: number;
   pinnedRevision: number | null;
+  reviewable?: boolean;
+  issue?: ProjectReviewIssue;
+  scope?: ProjectShareScope;
 }
 
 export interface AuditEvent {

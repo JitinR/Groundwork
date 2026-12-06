@@ -127,8 +127,8 @@ jobs:
         run: createdb --host=127.0.0.1 --username=postgres groundwork_restore_drill
         env:
           PGPASSWORD: synthetic-ci-only
-      - name: Export, authenticate, restore and compare synthetic rows
-        run: node scripts/backup-postgres-check.mjs
+      - name: Export, authenticate, restore and compare synthetic rows and pinned reviews
+        run: node --import tsx scripts/backup-postgres-check.mjs
         env:
           OPERATIONS_POSTGRES_TEST_URL: postgresql://postgres:synthetic-ci-only@127.0.0.1:5432/groundwork_restore_source
           OPERATIONS_POSTGRES_RESTORE_URL: postgresql://postgres:synthetic-ci-only@127.0.0.1:5432/groundwork_restore_drill

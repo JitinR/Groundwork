@@ -4,6 +4,9 @@ import { analyzeFrame2D, type FrameModel2D } from "../src/lib/frameAnalysis";
 import { analyzeFrame3D, type FrameModel3D } from "../src/lib/frameAnalysis3D";
 import { solveFluidNetwork, type FluidNetwork } from "../src/lib/engineeringNetworks";
 import { updateGuidedEngineeringNumber } from "../src/lib/guidedEngineering";
+import { defaultDesign } from "../src/types";
+import { analyzeCadMember, CAD_MEMBER_LOCAL_TEMPLATE, isCurrentCadMemberAnalysis, readCadMemberAnalysisDraft } from "../src/lib/cadMemberAnalysis";
+import { createCadObject, executeCadCommand } from "../src/lib/cadModel";
 
 /*
  * Numerical reference acceptance, not independent professional certification.
@@ -206,4 +209,69 @@ test("reference: unsupported structural mechanisms and unanchored hydraulic comp
   const unanchored = circularNetwork();
   unanchored.nodes.push({ id: "isolated", elevationM: 0, demandM3s: 1e-6 });
   assert.throws(() => solveFluidNetwork(unanchored), /no fixed pressure\/head boundary/);
+});
+
+test("reference: selected beam and columns keep axial and transverse forces on the declared member axes", () => {
+  const elastic = 200e9, axial = 15000, transverse = -6000;
+  const cases = [
+    { member: { ...createCadObject("beam"), w: 4, d: .3, h: .4 }, area: .3 * .4, inertia: .3 * .4 ** 3 / 12 },
+    { member: { ...createCadObject("column"), w: .4, d: .3, h: 4 }, area: .3 * .4, inertia: .3 * .4 ** 3 / 12 },
+    { member: { ...createCadObject("circular-column"), w: .4, d: .4, h: 4, rotationDeg: 37 }, area: Math.PI * .4 ** 2 / 4, inertia: Math.PI * .4 ** 4 / 64 },
+  ];
+  for (const { member, area, inertia } of cases) {
+    const design = { ...defaultDesign(), drafts: [member], cad: { version: 1 as const, revision: 4 } };
+    const before = structuredClone(design);
+    const authored = { elasticGPa: "200", axialKN: "15", transverseKN: "-6", basis: "Synthetic continuum reference", fixedStart: true };
+    const record = analyzeCadMember(design, member.id, authored);
+    const model = record.inputs.model as FrameModel2D;
+    const result = (record.result as unknown as ReturnType<typeof analyzeFrame2D>).results[0];
+    const tip = result.displacements[1], support = result.reactions[0];
+    close(tip.uxM, axial * L / (elastic * area), `${member.kind} axial displacement`);
+    close(tip.uyM, transverse * L ** 3 / (3 * elastic * inertia), `${member.kind} transverse displacement`);
+    close(tip.rotationRad, transverse * L ** 2 / (2 * elastic * inertia), `${member.kind} tip rotation`);
+    close(support.fxN, -axial, `${member.kind} axial reaction`);
+    close(support.fyN, -transverse, `${member.kind} transverse reaction`);
+    close(support.mzNm, -transverse * L, `${member.kind} fixed reaction moment`);
+    assert.equal(record.inputs.template, CAD_MEMBER_LOCAL_TEMPLATE);
+    assert.equal(model.nodes[1].xM, L);
+    assert.equal(model.nodes[1].yM, 0);
+    assert.equal(record.sourceRevision, 4);
+    assert.deepEqual(record.sourceObjectIds, [member.id]);
+    assert.equal(record.result?.verification, "unverified");
+    assert.deepEqual(readCadMemberAnalysisDraft(JSON.parse(JSON.stringify(record))), authored);
+    assert.deepEqual(design, before);
+  }
+});
+
+test("reference: member reports fail closed on missing inputs and become historical after input or geometry changes", () => {
+  const member = { ...createCadObject("column"), w: .4, d: .3, h: 4 };
+  const design = { ...defaultDesign(), drafts: [member], cad: { version: 1 as const, revision: 7 } };
+  const authored = { elasticGPa: "200", axialKN: "0", transverseKN: "-6", basis: "Synthetic continuum reference", fixedStart: true };
+  for (const incomplete of [{ axialKN: "" }, { elasticGPa: "Infinity" }, { basis: "  " }, { fixedStart: false }]) {
+    assert.throws(() => analyzeCadMember(design, member.id, { ...authored, ...incomplete }), /Enter E, both loads/);
+  }
+  assert.throws(() => analyzeCadMember(design, "missing-member", authored), /Select a beam or column/);
+  const wall = createCadObject("wall");
+  assert.throws(() => analyzeCadMember({ ...design, drafts: [wall] }, wall.id, authored), /Select a beam or column/);
+
+  const record = analyzeCadMember(design, member.id, authored);
+  assert.equal((record.result as unknown as ReturnType<typeof analyzeFrame2D>).results[0].displacements[1].uxM, 0);
+  const stored = executeCadCommand(design, { type: "record-analysis", record });
+  const retained = JSON.parse(JSON.stringify(stored.cad?.analyses?.[0]));
+  assert.ok(isCurrentCadMemberAnalysis(retained, authored));
+  assert.equal(isCurrentCadMemberAnalysis(retained, { ...authored, axialKN: "" }), false);
+  assert.equal(isCurrentCadMemberAnalysis(retained, { ...authored, transverseKN: "-5" }), false);
+  assert.equal(isCurrentCadMemberAnalysis(retained, { ...authored, basis: "New source" }), false);
+  assert.equal(isCurrentCadMemberAnalysis({ ...retained, inputs: { model: record.inputs.model } }, authored), false);
+  const revised = executeCadCommand(stored, { type: "modify", id: member.id, patch: { h: 5 } });
+  assert.equal(revised.cad?.revision, 8);
+  const historical = revised.cad!.analyses![0];
+  assert.equal(historical.sourceRevision, 7);
+  assert.equal(historical.status, "needs-recalculation");
+  assert.equal(isCurrentCadMemberAnalysis(historical, authored), false);
+  assert.throws(() => executeCadCommand(revised, { type: "record-analysis", record }), /stale model revision/);
+  const rerun = analyzeCadMember(revised, member.id, authored);
+  assert.equal(rerun.sourceRevision, 8);
+  close((rerun.result as unknown as ReturnType<typeof analyzeFrame2D>).results[0].displacements[1].uyM,
+    -6000 * 5 ** 3 / (3 * 200e9 * (.3 * .4 ** 3 / 12)), "revised column transverse displacement");
 });

@@ -4,6 +4,7 @@ export interface ShareDecisionRow {
   revision: number;
   decision: "approved" | "changes_requested";
   decided_at: number;
+  manifest_sha256: string | null;
 }
 
 export function shareDecisionRecord(row: ShareDecisionRow) {
@@ -13,5 +14,6 @@ export function shareDecisionRecord(row: ShareDecisionRow) {
     revision: row.revision,
     decision: row.decision,
     decidedAt: row.decided_at,
+    ...(row.manifest_sha256 ? { manifestSha256: row.manifest_sha256 } : {}),
   };
 }

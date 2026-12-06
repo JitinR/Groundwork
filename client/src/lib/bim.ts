@@ -91,7 +91,7 @@ export function buildBimExchange(design: Design): string {
       entities.push(entity(opening.id, opening.kind === "door" ? "DOOR" : opening.kind === "window" ? "WINDOW" : "OPENING_INTENT", {
         name: `${opening.kind} in ${draft.label ?? draft.id}`, levelId: draft.family?.levelId,
         geometry: { kind: "opening", xM: draft.x + opening.offsetM * Math.cos(angle), zM: draft.z - opening.offsetM * Math.sin(angle), yM: resolved.elevation + opening.sillM, widthM: opening.widthM, depthM: resolved.depth, heightM: opening.heightM, rotationDeg: draft.rotationDeg },
-        properties: { hostId: draft.id, cadHostedOpening: true, openingKind: opening.kind, approximation: opening.kind === "void" ? "Authored rectangular unfilled wall void; exported with an IFC host void relationship and no fill." : "Authored rectangular wall opening; generic fill geometry without frame, hardware or fabrication details." },
+        properties: { hostId: draft.id, cadHostedOpening: true, offsetM: opening.offsetM, sillM: opening.sillM, openingKind: opening.kind, approximation: opening.kind === "void" ? "Authored rectangular unfilled wall void; exported with an IFC host void relationship and no fill." : "Authored rectangular wall opening; generic fill geometry without frame, hardware or fabrication details." },
       }));
     }
     for (const message of parametricIssues(draft, levels)) entities.push(entity(`${draft.id}-validation-${message}`, "VALIDATION", { properties: { sourceId: draft.id, message } }));
@@ -583,21 +583,16 @@ export function buildIfcStep(design: Design): string {
   aggregate("Project site", project, [site], "project-site");
   aggregate("Building", site, [building], "site-building");
 
-  const storeyIds = new Map<string, number>();
-  const storeyPlacements = new Map<number, number>();
-  const storeyElevations = new Map<number, number>();
-  const storeyProducts = new Map<number, number[]>();
+  const storeys = new Map<string, { id: number; placement: number; elevation: number; products: number[] }>();
   const ensureStorey = (key: string, name: string, elevation: number) => {
-    const existing = storeyIds.get(key);
+    const existing = storeys.get(key);
     if (existing) return existing;
-    const storeyPlacement = placement(0, 0, elevation, 0, buildingPlacement);
-    const id = add("IFCBUILDINGSTOREY", `'${guid(`storey:${key}`)}',#${history},${ifcText(name)},$,$,#${storeyPlacement},$,$,.ELEMENT.,${number(elevation).toFixed(3)}`, `storey:${key}`);
-    storeyIds.set(key, id);
-    storeyPlacements.set(id, storeyPlacement);
-    storeyElevations.set(id, elevation);
-    storeyProducts.set(id, []);
+    const storeyPlacement = placement(0, 0, elevation, 0, buildingPlacement, 6);
+    const id = add("IFCBUILDINGSTOREY", `'${guid(`storey:${key}`)}',#${history},${ifcText(name)},$,$,#${storeyPlacement},$,$,.ELEMENT.,${elevation.toFixed(6)}`, `storey:${key}`);
+    const storey = { id, placement: storeyPlacement, elevation, products: [] };
+    storeys.set(key, storey);
     aggregate(name, building, [id], `building-storey:${key}`);
-    return id;
+    return storey;
   };
   ensureStorey("default", "Coordination level", 0);
   for (const level of design.community?.levels?.length ? design.community.levels : design.cad?.levels ?? []) ensureStorey(level.id, level.name, level.elevation);
@@ -684,7 +679,8 @@ export function buildIfcStep(design: Design): string {
     return "IFCFURNISHINGELEMENT";
   };
   const productBySource = new Map<string, number>();
-  const hostBySource = new Map<string, number>();
+  const hostBySource = new Map<string, { product: number; placement: number }>();
+  const openingPlacements = new Map<string, number>();
   const materialIds = new Map<string, number>();
   const material = (name: string) => {
     const existing = materialIds.get(name);
@@ -708,20 +704,30 @@ export function buildIfcStep(design: Design): string {
     const reference = add("IFCGRIDAXIS", `'Reference',#${perpendicular},.T.`);
     add("IFCGRID", `'${guid(`grid:${item.id}`)}',#${history},${ifcText(item.name ?? item.id)},$,$,#${buildingPlacement},$,$,(#${axis}),(#${reference}),$,.RECTANGULAR.`, `grid:${item.id}`);
   }
-  const products = exchange.entities.filter((item) => item.type !== "GRID_AXIS").map((item) => {
+  for (const item of exchange.entities) {
+    if (item.type === "GRID_AXIS" || item.type === "BUILDING_STOREY") continue;
     const geometry = item.geometry ?? {};
     const floor = Number(geometry.floor ?? item.properties?.floor ?? 0);
     const key = item.levelId || (floor ? `tower-floor-${floor}` : "default");
-    const storey = storeyIds.get(key) ?? ensureStorey(key, key === "default" ? "Coordination level" : `Level ${floor}`, floor * measure(design.community?.towers[0]?.floorHeight));
+    const storey = storeys.get(key) ?? ensureStorey(key, key === "default" ? "Coordination level" : `Level ${floor}`, floor * measure(design.community?.towers[0]?.floorHeight));
+    const type = typedClass(item);
     const x = Number(geometry.xM ?? 0);
     const y = Number(geometry.zM ?? 0);
     const z = Number(geometry.yM ?? 0);
     const rotation = Number(geometry.rotationDeg ?? 0) * (item.type.startsWith("DRAFT_") || item.properties?.cadHostedOpening ? -1 : 1);
-    const local = placement(x, y, z - (storeyElevations.get(storey) ?? 0), rotation, storeyPlacements.get(storey), item.type.startsWith("DRAFT_") || item.properties?.cadHostedOpening ? 6 : 3);
+    const host = item.properties?.cadHostedOpening ? hostBySource.get(String(item.properties.hostId)) : undefined;
+    let local: number;
+    if (host) {
+      // Authored CAD opening offsets and sills are already in the wall's local metre coordinates.
+      const relative = placement(Number(item.properties?.offsetM), 0, Number(item.properties?.sillM), 0, host.placement, 6);
+      openingPlacements.set(item.id, relative);
+      local = type === "IFCOPENINGELEMENT" ? relative : placement(0, 0, 0, 0, relative);
+    } else {
+      local = placement(x, y, z - storey.elevation, rotation, storey.placement, item.type.startsWith("DRAFT_") || item.properties?.cadHostedOpening ? 6 : 3);
+    }
     const dims = dimensions(item);
     const shape = boxShape(item, dims);
     const description = `${item.type} intent; geometry is an approximate exchange envelope, not fabrication geometry.`;
-    const type = typedClass(item);
     const base = `'${guid(`product:${item.id}`)}',#${history},${ifcText(item.name || item.type)},${ifcText(description)},$,#${local},${shape ? `#${shape}` : "$"},$`;
     const suffix = type === "IFCSPACE" ? ",.ELEMENT.,.NOTDEFINED.,$"
       : ["IFCWALL", "IFCSLAB", "IFCROOF", "IFCCOLUMN", "IFCBEAM", "IFCUNITARYEQUIPMENT"].includes(type) ? ",.NOTDEFINED."
@@ -731,21 +737,19 @@ export function buildIfcStep(design: Design): string {
       : "";
     const id = add(type, `${base}${suffix}`);
     productBySource.set(item.id, id);
-    if (item.type === "WALL" || item.type === "FACADE_PANEL" || item.type === "DRAFT_WALL") hostBySource.set(item.id, id);
-    if (type === "IFCSPACE") aggregate("Storey space", storey, [id], `storey-space:${item.id}`);
-    else if (type !== "IFCOPENINGELEMENT") storeyProducts.get(storey)?.push(id);
+    if (type === "IFCWALL") hostBySource.set(item.id, { product: id, placement: local });
+    if (type === "IFCSPACE") aggregate("Storey space", storey.id, [id], `storey-space:${item.id}`);
+    else if (type !== "IFCOPENINGELEMENT") storey.products.push(id);
     pset(id, item, dims);
     const materialName = String(item.properties?.material ?? item.properties?.color ?? "Unspecified");
     if (type !== "IFCSPACE" && type !== "IFCOPENINGELEMENT") add("IFCRELASSOCIATESMATERIAL", `'${guid(`material-rel:${item.id}`)}',#${history},$,$,(#${id}),#${material(materialName)}`, `material-rel:${item.id}`);
-    return id;
-  });
-  void products;
+  }
   for (const item of exchange.entities) {
     const unfilled = item.type === "OPENING_INTENT" && item.properties?.cadHostedOpening;
     if (item.type !== "DOOR" && item.type !== "WINDOW" && !unfilled) continue;
     const fill = productBySource.get(item.id);
     const wallKey = item.properties?.wall ? `room-wall-${String(item.properties.wall)}` : undefined;
-    const host = hostBySource.get(String(item.properties?.hostId ?? wallKey ?? ""));
+    const host = hostBySource.get(String(item.properties?.hostId ?? wallKey ?? ""))?.product;
     if (!fill || !host) continue;
     if (unfilled) {
       add("IFCRELVOIDSELEMENT", `'${guid(`void:${item.id}`)}',#${history},'Unfilled opening host',$,#${host},#${fill}`, `void:${item.id}`);
@@ -753,14 +757,14 @@ export function buildIfcStep(design: Design): string {
     }
     const openingShape = boxShape(item, dimensions(item));
     const geometry = item.geometry ?? {};
-    const openingPlacement = placement(Number(geometry.xM) || 0, Number(geometry.zM) || 0, Number(geometry.yM) || 0, (Number(geometry.rotationDeg) || 0) * (item.properties?.cadHostedOpening ? -1 : 1), undefined, item.properties?.cadHostedOpening ? 6 : 3);
+    const openingPlacement = openingPlacements.get(item.id) ?? placement(Number(geometry.xM) || 0, Number(geometry.zM) || 0, Number(geometry.yM) || 0, Number(geometry.rotationDeg) || 0);
     const opening = add("IFCOPENINGELEMENT", `'${guid(`opening:${item.id}`)}',#${history},${ifcText(`${item.name ?? item.type} void`)},'Host void is approximate',$,#${openingPlacement},${openingShape ? `#${openingShape}` : "$"},$,.OPENING.`, `opening:${item.id}`);
     pset(opening, { ...item, id: `opening:${item.id}`, type: "OPENING" }, dimensions(item));
     add("IFCRELVOIDSELEMENT", `'${guid(`void:${item.id}`)}',#${history},'Opening host',$,#${host},#${opening}`, `void:${item.id}`);
     add("IFCRELFILLSELEMENT", `'${guid(`fill:${item.id}`)}',#${history},'Opening fill',$,#${opening},#${fill}`, `fill:${item.id}`);
   }
 
-  for (const [storey, children] of storeyProducts) if (children.length) add("IFCRELCONTAINEDINSPATIALSTRUCTURE", `'${guid(`contains:${storey}`)}',#${history},'Storey contents',$,(${children.map((id) => `#${id}`).join(",")}),#${storey}`, `contains:${storey}`);
+  for (const [key, storey] of storeys) if (storey.products.length) add("IFCRELCONTAINEDINSPATIALSTRUCTURE", `'${guid(`contains:${key}`)}',#${history},'Storey contents',$,(${storey.products.map((id) => `#${id}`).join(",")}),#${storey.id}`, `contains:${key}`);
 
   // Keep invalid source geometry visible to downstream coordination tools without emitting malformed solids.
   if (validation.length) {

@@ -6,12 +6,14 @@ import type { DatabaseAdapter, Db } from "./db.js";
 import { postgresSql } from "./postgresSql.js";
 import { runCommitEffects, type CommitEffect } from "./databaseEffects.js";
 
-export const POSTGRES_SCHEMA_VERSION = "groundwork_pinned_shares_v4";
+export const POSTGRES_SCHEMA_VERSION = "groundwork_organization_review_v6";
 const MIGRATIONS = [
   { version: "groundwork_private_v1", file: "20261019191555_groundwork_private_database.sql" },
   { version: "groundwork_engineering_v2", file: "20261021153936_engineering_runtime.sql" },
   { version: "groundwork_native_worker_v3", file: "20261104191702_native_worker_transport.sql" },
-  { version: POSTGRES_SCHEMA_VERSION, file: "20261203112855_pin_project_share_links.sql" },
+  { version: "groundwork_pinned_shares_v4", file: "20261203112855_pin_project_share_links.sql" },
+  { version: "groundwork_review_issues_v5", file: "20261204203047_bind_review_issue_artifacts.sql" },
+  { version: POSTGRES_SCHEMA_VERSION, file: "20261205194028_scope_organization_review_issues.sql" },
 ] as const;
 // A transaction-scoped lock preserves the existing critical-section semantics
 // for quotas, billing, TOTP replay checks, leases and optimistic revisions.

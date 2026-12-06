@@ -14,6 +14,10 @@ import type {
   ProjectRevision,
   ProjectShareLink,
   ProjectShareDecision,
+  ProjectReviewIssue,
+  ProjectReviewIssueInput,
+  ProjectShareScope,
+  ReviewIssueArtifact,
   Design,
   SharedProject,
   CollaborationItem,
@@ -527,13 +531,17 @@ export function restoreProjectRevision(id: string, revisionId: string, baseRevis
   );
 }
 
-export async function listProjectShareLinks(id: string): Promise<ProjectShareLink[]> {
-  return (await request<{ links: ProjectShareLink[] }>(`/api/projects/${id}/share-links`, { method: "GET" })).links;
+export function getProjectShareHistory(id: string, accountId?: string) {
+  return request<{ scope?: ProjectShareScope; links: ProjectShareLink[] }>(`/api/projects/${id}/share-links`, {
+    method: "GET", headers: accountId ? { "X-Groundwork-Account": accountId } : undefined,
+  });
 }
 
-export function createProjectShareLink(id: string, baseRevision: number, expiresInHours = 24 * 7) {
-  return request<{ id: string; token: string; expiresAt: number; pinnedRevision: number; url: string }>(`/api/projects/${id}/share-links`, {
-    method: "POST", body: JSON.stringify({ expiresInHours, baseRevision }),
+export function createProjectShareLink(id: string, baseRevision: number, expiresInHours = 24 * 7, issue?: { input: ProjectReviewIssueInput; accountId: string }) {
+  return request<{ id: string; token: string; expiresAt: number; pinnedRevision: number; url: string; scope?: ProjectShareScope; issue?: ProjectReviewIssue }>(`/api/projects/${id}/share-links`, {
+    method: "POST",
+    headers: issue ? { "X-Groundwork-Account": issue.accountId } : undefined,
+    body: JSON.stringify({ expiresInHours, baseRevision, issue: issue?.input }),
   });
 }
 
@@ -541,19 +549,34 @@ export function revokeProjectShareLink(id: string, linkId: string) {
   return request<{ ok: boolean }>(`/api/projects/${id}/share-links/${linkId}`, { method: "DELETE" });
 }
 
-export function getSharedProject(token: string): Promise<SharedProject> {
-  return request<SharedProject>(`/api/share/${encodeURIComponent(token)}`, { method: "GET" }, { skipCsrf: true });
+export function getSharedProject(token: string, accountId?: string, signal?: AbortSignal): Promise<SharedProject> {
+  return request<SharedProject>(`/api/share/${encodeURIComponent(token)}`, {
+    method: "GET", cache: "no-store", headers: accountId ? { "X-Groundwork-Account": accountId } : undefined, signal,
+  }, { skipCsrf: true });
 }
 
 export function getShareDecision(token: string, accountId: string, signal?: AbortSignal) {
-  return request<{ revision: number; decision: ProjectShareDecision | null }>(`/api/share/${encodeURIComponent(token)}/decision`, {
+  return request<{ revision: number; decision: ProjectShareDecision | null; manifestSha256?: string }>(`/api/share/${encodeURIComponent(token)}/decision`, {
     method: "GET", headers: { "X-Groundwork-Account": accountId }, signal,
   });
 }
 
-export function recordShareDecision(token: string, accountId: string, revision: number, decision: ProjectShareDecision["decision"], signal?: AbortSignal) {
+export function recordShareDecision(token: string, accountId: string, revision: number, decision: ProjectShareDecision["decision"], signal?: AbortSignal, manifestSha256?: string) {
   return request<{ decision: ProjectShareDecision }>(`/api/share/${encodeURIComponent(token)}/decision`, {
-    method: "POST", headers: { "X-Groundwork-Account": accountId }, body: JSON.stringify({ revision, decision }), signal,
+    method: "POST", headers: { "X-Groundwork-Account": accountId }, body: JSON.stringify({ revision, decision, manifestSha256 }), signal,
+  });
+}
+
+export function reviewIssueArtifactUrl(token: string, kind: ReviewIssueArtifact["kind"] | "manifest") {
+  return `/api/share/${encodeURIComponent(token)}/artifacts/${kind}`;
+}
+
+export function getRetainedIssueFile(projectId: string, linkId: string, kind: ReviewIssueArtifact["kind"] | "manifest", expectedAccountId: string): Promise<Blob> {
+  const path = `/api/projects/${encodeURIComponent(projectId)}/share-links/${encodeURIComponent(linkId)}/artifacts/${kind}`;
+  return withRequestTimeout(async signal => {
+    const res = await fetch(path, { credentials: "same-origin", cache: "no-store", headers: { "X-Groundwork-Account": expectedAccountId }, signal });
+    if (!res.ok) throw new ApiError(res.status, "A retained issue file could not be opened. Refresh history or sign in again.");
+    return res.blob();
   });
 }
 

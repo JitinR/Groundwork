@@ -43,7 +43,7 @@ export function formatDimensionMetres(valueM: number, style: DimensionStyle): st
     return `${style.suppressTrailingZeros ? trimZeros(raw) : raw} mm`;
   }
   if (style.units === "ft-in") {
-    const totalInches = Math.max(valueM, 0) / 0.0254;
+    const totalInches = Number((Math.max(valueM, 0) / 0.0254).toFixed(precision));
     const feet = Math.floor(totalInches / 12);
     const inches = totalInches - feet * 12;
     const raw = inches.toFixed(precision);

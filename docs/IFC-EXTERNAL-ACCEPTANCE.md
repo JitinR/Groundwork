@@ -16,7 +16,7 @@ On Windows, set `GROUNDWORK_IFC_PYTHON` to the environment's `Scripts/python.exe
 
 ## Measured contract
 
-`scripts/generate-ifc-validation-fixtures.mjs` exports seven independently dimensioned reference products in one synthetic project. Expected bounds and volumes are calculated from the fixture dimensions, independently of the exporter's geometry functions:
+`scripts/generate-ifc-validation-fixtures.mjs` exports three synthetic files. The canonical file covers seven independently dimensioned products. Expected bounds and volumes come from the fixture dimensions.
 
 | Product | Acceptance |
 |---|---|
@@ -28,9 +28,11 @@ On Windows, set `GROUNDWORK_IFC_PYTHON` to the environment's `Scripts/python.exe
 | Legacy east room wall | Correct width/depth axes and world placement |
 | Legacy room space | Bounds align with its shell; spatial decomposition under its storey |
 
-Every fixture also checks metre units, unique GUIDs and source IDs. After the external reader writes the file, the check reopens it and compares GUIDs, source IDs, world bounds and volumes again. Bounds tolerance is 0.1 mm for planar fixtures; the tessellated circle allows 1 mm bounds and 0.005 m³ volume difference while checking its analytic radius to 1 nm. Other solid volumes allow 0.000001 m³. Raw measurements, schema error counts and failure messages are written to `artifacts/ifc-interop/report.json`.
+The other two files contain successive revisions of a two-storey home with two 40 × 25 ft floor plates. The second revision moves an upper partition by 304.8 mm and reverses the order in which its storeys are listed. The reader checks six measured products per revision, storey placement and elevation, containment, wall-relative opening offsets, opening-relative door and window placements, and stable IFC identities across the reissue.
 
-This acceptance exercise exposed and fixed invalid person/owner-history records, incorrect spatial containment/material associations for spaces and openings, legacy wall rotation and room-space placement errors, and authored unfilled voids that previously did not cut their hosts. Internal profile checks also accept legitimate unfilled openings while rejecting missing host/fill relationships and invalid spatial decomposition.
+Every fixture also checks metre units, unique GUIDs and source IDs. The external reader writes and reopens each file and repeats the geometry and relationship checks. Planar bounds allow 0.1 mm. The tessellated circle allows 1 mm bounds and 0.005 m³ volume difference, and its analytic radius must agree to 1 nm. Other solid volumes allow 0.000001 m³. The command writes raw measurements, schema error counts and failure messages to `artifacts/ifc-interop/report.json`.
+
+The expanded readback caught authored storeys duplicated as furnishing records, rounded elevations and opening placement detached from the host wall. Storey containment identities now derive from the stable storey ID. Authored voids follow the wall placement, and their fills follow the opening placement.
 
 ## Boundaries
 

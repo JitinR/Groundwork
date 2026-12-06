@@ -40,6 +40,11 @@
 .shared-project__detail-card dl > div:last-child { padding-bottom: 0; }
 .shared-project__detail-card dt { font-size: 10px; color: var(--gw-muted); }
 .shared-project__detail-card dd { font-size: 12px; line-height: 1.5; font-weight: 500; margin: 0; overflow-wrap: anywhere; }
+.shared-project__issued-files { display: grid; gap: 8px; margin-bottom: 18px; overflow-wrap: anywhere; }
+.shared-project__issued-files > ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.shared-project__issued-files > ul > li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.shared-project__issued-files summary { cursor: pointer; }
+.shared-project__issued-files code { font-size: 11px; word-break: break-all; }
 .shared-project__access-note { display: flex; gap: 12px; padding: 8px 3px; color: var(--gw-accent); }
 .shared-project__access-note h3 { font-size: 11px; font-weight: 500; margin: 0 0 7px; }
 .shared-project__access-note p { font-size: 10px; color: var(--gw-muted); line-height: 1.8; margin: 0 0 9px; }

@@ -20,6 +20,7 @@ type Tool = "select" | "move" | "rotate" | "resize" | `place:${string}`;
 type Unit = "m" | "mm" | "ft";
 const DISCIPLINES: [CadDiscipline, string][] = [["architecture", "Architecture"], ["structure", "Structure / Civil"], ["electrical", "Electrical"], ["plumbing", "Plumbing"], ["coordination", "Coordination"]];
 const LABELS: Record<string, string> = { column: "Column", "circular-column": "Round column", wall: "Wall", beam: "Beam", slab: "Slab", roof: "Roof" };
+const EXPLORER_PAGE_SIZE = 60;
 const CANVAS_TOOLS = new Map<string, Tool>([["v", "select"], ["m", "move"], ["r", "rotate"], ["s", "resize"]]);
 const factor = (unit: Unit) => unit === "mm" ? 1000 : unit === "ft" ? 1 / 0.3048 : 1;
 const editable = (event: KeyboardEvent) => event.target instanceof HTMLElement && (event.target.closest("[role=dialog]") || event.target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName));
@@ -61,6 +62,8 @@ export function CadWorkspace({ design, onChange, projectName, readOnly, saving, 
   const [section, setSection] = useState(false);
   const [leftOpen, setLeftOpen] = useState(() => window.innerWidth >= 1100);
   const [rightOpen, setRightOpen] = useState(() => window.innerWidth >= 900);
+  const [objectSearch, setObjectSearch] = useState("");
+  const [objectLimits, setObjectLimits] = useState<Record<string, number>>({});
   const [inspector, setInspector] = useState<"properties" | "analysis" | "systems" | "issues">("properties");
   const [status, setStatus] = useState("Select an object. Drag a face grip to resize. Focus the canvas for M move and R rotate.");
   const [highlightedIds, setHighlightedIds] = useState<string[]>([]);
@@ -77,6 +80,18 @@ export function CadWorkspace({ design, onChange, projectName, readOnly, saving, 
   const theme = useTheme();
   const active = preview ?? design;
   const objects = cadObjects(active);
+  const objectQuery = objectSearch.trim().toLowerCase();
+  const objectGroups = useMemo(() => {
+    const groups = new Map<string, DraftElement[]>();
+    for (const object of objects) {
+      const kind = cadKind(object);
+      if (!LABELS[kind] || (objectQuery && ![object.label, object.id, LABELS[kind]].some(value => value?.toLowerCase().includes(objectQuery)))) continue;
+      const group = groups.get(kind);
+      if (group) group.push(object);
+      else groups.set(kind, [object]);
+    }
+    return groups;
+  }, [objectQuery, objects]);
   const levels = cadLevels(active);
   const level = levels.find(item => item.id === levelId) ?? levels[0];
   const workingElevation = workingPlaneElevation(level, plane);
@@ -197,10 +212,9 @@ export function CadWorkspace({ design, onChange, projectName, readOnly, saving, 
       if (object.family?.hostId && !ids.has(object.family.hostId)) result.push({ id: object.id, text: "Hosting object is missing. Review the hosted element." });
     }
     // Conservative object-envelope screening; no automatic penetrations or structural cuts.
-    const count = Math.min(objects.length, 200);
-    for (let a = 0; a < count && result.length < 80; a++) for (let b = a + 1; b < count && result.length < 80; b++) {
-      const first = objects[a], second = objects[b]; if (!["wall", "beam", "column"].includes(first.kind) || !["wall", "beam", "column"].includes(second.kind)) continue;
-      const x = resolveDraft(first, levels), y = resolveDraft(second, levels);
+    const candidates = result.length < 80 ? objects.slice(0, 200).filter(object => ["wall", "beam", "column"].includes(object.kind)).map(object => ({ object, size: resolveDraft(object, levels) })) : [];
+    for (let a = 0; a < candidates.length && result.length < 80; a++) for (let b = a + 1; b < candidates.length && result.length < 80; b++) {
+      const { object: first, size: x } = candidates[a], { object: second, size: y } = candidates[b];
       if (Math.abs(first.x - second.x) < (x.width + y.width) / 2 && Math.abs(first.z - second.z) < (x.depth + y.depth) / 2 && x.elevation < y.elevation + y.height - .005 && y.elevation < x.elevation + x.height - .005) result.push({ id: first.id, text: `Envelope review: ${first.label ?? first.kind} / ${second.label ?? second.kind}. Rotations and precise solid intersections require detailed review.` });
     }
     if (objects.length > 200) result.push({ id: objects[0].id, text: "Envelope screening is limited to the first 200 objects. Run the physical mesh check for the complete authored scope." });
@@ -218,7 +232,26 @@ export function CadWorkspace({ design, onChange, projectName, readOnly, saving, 
     <aside className="cad-explorer" aria-label="Model explorer"><div className="cad-panel-title"><strong>MODEL EXPLORER</strong><button aria-label="Collapse model explorer" onClick={() => setLeftOpen(false)}>‹</button></div><div className="cad-explorer-meta"><span>{objects.length} authored objects</span><span>{levels.length} levels</span></div>
       <div className="cad-group"><div className="cad-section-title"><h3>Levels</h3><button className="cad-inline" onClick={addLevel} disabled={!writable}>+ Level</button></div>{levels.map(item => <button key={item.id} className={`cad-level ${level?.id === item.id ? "active" : ""}`} onClick={() => { viewportApi?.cancelDrag(); setPreview(null); setLevelId(item.id); setPlane(null); }}><span>▱ {item.name}</span><span>{item.elevation.toFixed(2)} m</span></button>)}</div>
       <div className="cad-group"><h3>Model views</h3><div className="cad-view-list">{CAD_VIEWS.map(([view, label]) => <button className="cad-button" key={view} onClick={() => { viewportApi?.cancelDrag(); setPreview(null); setProjection(view === "iso" ? "perspective" : "orthographic"); viewportApi?.setView(view); setStatus(`${label} view · ${level?.name ?? "Ground"}`); }}>{label}</button>)}</div></div>
-      {Object.entries(LABELS).map(([kind, label]) => { const list = objects.filter(item => cadKind(item) === kind); if (!list.length) return null; return <div className="cad-tree-category" key={kind}><h3>{label}<span>{list.length}</span></h3>{list.map(item => <div className={`cad-object-row ${selectedId === item.id ? "selected" : ""}`} key={item.id}><button className="cad-object-select" onClick={() => { setSelectedId(item.id); setInspector("properties"); }}><span className="cad-object-symbol" style={{ color: item.color }}>▢</span><span>{item.label ?? `${label} ${item.id.slice(0, 5)}`}</span></button><button aria-label={`${item.visible === false ? "Show" : "Hide"} ${item.label ?? item.kind}`} disabled={!writable} onClick={() => command({ type: "modify", id: item.id, patch: { visible: item.visible === false } }, "Visibility updated; quantities retained")}>{item.visible === false ? "○" : "◉"}</button><button aria-label={`${item.locked ? "Unlock" : "Lock"} ${item.label ?? item.kind}`} disabled={!writable} onClick={() => command({ type: "modify", id: item.id, patch: { locked: !item.locked } }, "Object lock updated")}>{item.locked ? "▣" : "□"}</button></div>)}</div>; })}
+      {(objects.length > EXPLORER_PAGE_SIZE || objectSearch) && <div className="cad-group">
+        <label className="cad-field">Find model object<input type="search" value={objectSearch} placeholder="Name, ID or type" onChange={event => { setObjectSearch(event.target.value); setObjectLimits({}); }} /></label>
+        {objectQuery && objectGroups.size === 0 && <p role="status" className="cad-muted">No matching model objects.</p>}
+      </div>}
+      {Object.entries(LABELS).map(([kind, label]) => {
+        const list = objectGroups.get(kind);
+        if (!list) return null;
+        const limit = objectLimits[kind] ?? EXPLORER_PAGE_SIZE;
+        const shown = list.slice(0, limit);
+        if (selected && cadKind(selected) === kind && !shown.includes(selected) && list.includes(selected)) shown.push(selected);
+        return <div className="cad-tree-category" key={kind}>
+          <h3>{label}<span>{list.length}</span></h3>
+          {shown.map(item => <div className={`cad-object-row ${selectedId === item.id ? "selected" : ""}`} key={item.id}>
+            <button className="cad-object-select" onClick={() => { setSelectedId(item.id); setInspector("properties"); }}><span className="cad-object-symbol" style={{ color: item.color }}>▢</span><span>{item.label ?? `${label} ${item.id.slice(0, 5)}`}</span></button>
+            <button aria-label={`${item.visible === false ? "Show" : "Hide"} ${item.label ?? item.kind}`} disabled={!writable} onClick={() => command({ type: "modify", id: item.id, patch: { visible: item.visible === false } }, "Visibility updated; quantities retained")}>{item.visible === false ? "○" : "◉"}</button>
+            <button aria-label={`${item.locked ? "Unlock" : "Lock"} ${item.label ?? item.kind}`} disabled={!writable} onClick={() => command({ type: "modify", id: item.id, patch: { locked: !item.locked } }, "Object lock updated")}>{item.locked ? "▣" : "□"}</button>
+          </div>)}
+          {shown.length < list.length && <div className="cad-group"><button type="button" className="cad-button" aria-label={`Show more ${label.toLowerCase()} objects`} onClick={() => setObjectLimits(current => ({ ...current, [kind]: (current[kind] ?? EXPLORER_PAGE_SIZE) + EXPLORER_PAGE_SIZE }))}>Show more · {shown.length} of {list.length}</button></div>}
+        </div>;
+      })}
       {!objects.length && <div className="cad-group">
         {canCreateMeasuredRoomPlan(design) && writable && <>
           <p className="cad-muted">Use the room dimensions as the outside footprint on the working plane. The starting partition, thicknesses and openings are editable concept assumptions.</p>

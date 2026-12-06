@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type {
   AmenityData,
   BuildingLevel,
@@ -66,6 +66,7 @@ import {
   levelsForDesign,
   makeAmenity,
   makeRoom,
+  surfaceParkingBayLayout,
   towerMeters,
   undergroundDepth,
   undergroundParkingBayLayout,
@@ -125,6 +126,7 @@ function Num({
   label: string; value: number; onChange: (v: number) => void;
   min?: number; max?: number; step?: number; unit?: string; disabled?: boolean;
 }) {
+  const inputId = useId();
   const [draft, setDraft] = useState(() => (Number.isFinite(value) ? String(value) : ""));
 
   useEffect(() => {
@@ -134,10 +136,11 @@ function Num({
   return (
     <div>
       <div className="mb-1 flex items-center justify-between">
-        <label className="text-xs font-medium text-slate-300">{label}</label>
+        <label htmlFor={inputId} className="text-xs font-medium text-slate-300">{label}</label>
         <span className="text-xs text-slate-500">{draft ? `${draft}${unit ?? ""}` : "Enter a value"}</span>
       </div>
       <input
+        id={inputId}
         type="number"
         min={min}
         max={max}
@@ -492,6 +495,7 @@ export function CommunityEditor({ branch, community, onChange, readOnly = false,
 
   /* ------------------------------ Parking step ----------------------------- */
   const park = c.parking;
+  const surfaceParking = park.mode === "surface" ? surfaceParkingBayLayout(c) : undefined;
   const parkPanel = (
     <Section title="Vehicle parking">
       <Select label="Parking type" value={park.mode} onChange={(e) => {
@@ -502,8 +506,13 @@ export function CommunityEditor({ branch, community, onChange, readOnly = false,
         <option value="surface">Surface parking</option>
         <option value="underground">Underground parking</option>
       </Select>
-      {park.mode === "surface" && (
-        <Num label="Surface bays" value={park.surfaceBays} onChange={(v) => update({ parking: { ...park, surfaceBays: Math.max(Math.round(v) || 0, 0) } })} min={0} step={1} unit=" bays" />
+      {surfaceParking && (
+        <>
+          <Num label="Surface bays" value={park.surfaceBays} onChange={(v) => update({ parking: { ...park, surfaceBays: Math.max(Math.round(v) || 0, 0) } })} min={0} step={1} unit=" bays" />
+          <p className="text-sm text-slate-400" role="status">
+            {surfaceParking.bays.length} of {surfaceParking.requested} target bays fit the local plot rectangle as 2.5 m × 5 m outlines.
+          </p>
+        </>
       )}
       {park.mode === "underground" && (
         <UndergroundForm park={park} update={update} />

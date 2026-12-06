@@ -1,14 +1,14 @@
 import { defaultDesign, type Design, type DraftElement, type FurnitureItem, type MepElement } from "../types";
 import { cadLevels, cadObjects } from "./cadModel";
 import { catalogEntry } from "./catalog";
-import { amenityFootprint, landMeters, towerMeters } from "./community";
+import { amenityFootprint, landMeters, surfaceParkingBayLayout, towerMeters } from "./community";
 import { engineeringProvenanceAscii } from "./exchangeProvenance";
 import { defaultHighway, highwayPlanDimensions } from "./infra";
 import { dxfLineweightHundredthsMm, formatDimensionMetres, technicalGraphicsSettings } from "./technicalGraphics";
 import { resolveDraft } from "./parametric";
 
 type Point = [number, number];
-const BASE_LAYERS = ["0", "WALLS", "COLUMNS", "BEAMS", "SLABS", "ROOFS", "OPENINGS", "DIMENSIONS", "TEXT", "FURNITURE", "CURTAINS", "MEP_DUCT", "MEP_PIPE", "MEP_CABLE", "MEP_EQUIPMENT", "DRAFTING", "FACILITIES", "SITE", "STRUCTURAL_GRID", "HIGHWAY_CARRIAGEWAY", "HIGHWAY_MEDIAN", "HIGHWAY_SHOULDER"];
+const BASE_LAYERS = ["0", "WALLS", "COLUMNS", "BEAMS", "SLABS", "ROOFS", "OPENINGS", "DIMENSIONS", "TEXT", "FURNITURE", "CURTAINS", "MEP_DUCT", "MEP_PIPE", "MEP_CABLE", "MEP_EQUIPMENT", "DRAFTING", "FACILITIES", "SITE", "STRUCTURAL_GRID", "HIGHWAY_CARRIAGEWAY", "HIGHWAY_MEDIAN", "HIGHWAY_SHOULDER", "PARKING_SURFACE"];
 const DEFAULT_ROOM = defaultDesign().room;
 
 interface DxfExportOptions {
@@ -94,6 +94,8 @@ function planDxf(design: Design, { levelId }: DxfExportOptions = {}) {
     else unassignedCount++;
   }
   const warnings = ["Millimetre units. The drawing is a top projection. Dimensions are lines and text and splines use their control polygons."];
+  const community = !selected ? design.community : undefined;
+  const parking = community?.parking.mode === "surface" ? surfaceParkingBayLayout(community) : undefined;
   if (grouped) warnings.push("Use the level-specific layer groups to isolate overlapping floor plans. Level elevation is also recorded in source metadata.");
   if (selected) {
     warnings.push("Only authored CAD and positioned MEP assigned to the selected level are included. Site context, legacy room assets and unassigned items are excluded.");
@@ -101,8 +103,9 @@ function planDxf(design: Design, { levelId }: DxfExportOptions = {}) {
   } else if (grouped && unassignedCount) {
     warnings.push(`${unassignedCount} CAD or MEP items have no matching level and use UNASSIGNED layers.`);
   }
-  if (!selected && design.community) {
-    warnings.push("Site and building outlines are schematic. Parking bays, terrain and generated interiors are outside this DXF scope.");
+  if (community) {
+    warnings.push("Site and building outlines are schematic. Underground parking, terrain and generated interiors are outside this DXF scope.");
+    if (parking) warnings.push(`PARKING_SURFACE contains ${parking.bays.length} of ${parking.requested} target bays on the local rectangular plot. Check access, clearances, overlaps with other objects and survey boundaries separately.`);
   }
   const roomDesign = !design.community && !design.infra;
   const isDefaultRoom = design.room.widthMm === DEFAULT_ROOM.widthMm && design.room.depthMm === DEFAULT_ROOM.depthMm;
@@ -117,7 +120,7 @@ function planDxf(design: Design, { levelId }: DxfExportOptions = {}) {
   if (includedMep.length) warnings.push("MEP routes use approximate centre lines. Single-point devices use labels.");
   if (!selected && allMep.length !== mep.length) warnings.push("MEP items without a position are omitted.");
   const scope: DxfExportScope = { levels: [...levelById.values()], unassignedCount, warnings };
-  return { scope, levels, selected, grouped, roomEnvelope, roomDesign, drafts: drafts.filter(inScope), mep: includedMep };
+  return { scope, levels, selected, grouped, roomEnvelope, roomDesign, drafts: drafts.filter(inScope), mep: includedMep, parking };
 }
 
 export function dxfExportScope(design: Design, options?: DxfExportOptions): DxfExportScope {
@@ -317,6 +320,10 @@ export function buildDxf(design: Design, options?: DxfExportOptions): string {
       const { w, d, diameter } = amenityFootprint(amenity);
       if (diameter !== undefined) circle("SITE", amenity.x * 1000, amenity.z * 1000, diameter * 500);
       else box("SITE", rotatedBox(amenity.x * 1000, amenity.z * 1000, w * 1000, d * 1000, -amenity.rotY));
+    }
+    for (const bay of plan.parking?.bays ?? []) {
+      box("PARKING_SURFACE", rotatedBox(bay.x * 1000, bay.z * 1000, bay.width * 1000, bay.depth * 1000));
+      ent("1001", "GROUNDWORK", "1000", `surface-parking-bay-${bay.number}`);
     }
   }
   if (!plan.selected && design.infra?.kind === "highway") {
