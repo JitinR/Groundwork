@@ -11,6 +11,9 @@
 }
 [data-theme="light"] .cad-workspace { --cad-accent: #496335; --cad-active: #54743a12; --cad-warn: #8e601d; }
 .cad-workspace * { box-sizing: border-box; }
+.local-studio .cad-workspace { height: 100dvh; }
+.local-studio > [role="alert"] { margin: 0; padding: 12px; background: var(--studio-surface); color: var(--studio-text); }
+.local-studio .cad-project-actions a { display: inline-flex; align-items: center; text-decoration: none; }
 .cad-workspace :is(button, input, select, textarea) { font: inherit; }
 .cad-workspace button { cursor: pointer; }
 .cad-workspace button:disabled { cursor: default; opacity: .42; }

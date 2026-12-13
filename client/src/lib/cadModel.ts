@@ -171,7 +171,7 @@ export function validateCadObject(object: DraftElement, levels: BuildingLevel[] 
   }
 }
 
-function validateDocument(next: Design): void {
+export function validateDocument(next: Design): void {
   if (!next || next.version !== 1 || !next.room || !Array.isArray(next.furniture)) throw new Error("Invalid project document; existing room and furniture data must be preserved.");
   const levels = cadLevels(next), levelIds = new Set<string>();
   for (const level of levels) {

@@ -60,9 +60,9 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
   const toast = useToast();
   const stem = (projectName || "design").trim().replace(/[^\w-]+/g, "-").toLowerCase() || "design";
   useEffect(() => {
-    if (!open) return;
+    if (!open || !projectId) return;
     return observeCadExportReadiness(getCadExchangeStatus, setCadStatus);
-  }, [open, capabilityAttempt]);
+  }, [open, capabilityAttempt, projectId]);
   const dwgReadiness = dwgExportReadiness(cadStatus);
   const updateDocs = (patch: Partial<typeof docs>) => onChange?.({ ...design, documentation: { ...docs, ...patch } });
   const updateProfile = (profileId: string) => onChange?.({ ...design, compliance: { profileId } });
@@ -200,12 +200,12 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
           <p className="gw-kicker text-amber-300">Exchange summary</p>
           <p className="mt-1 text-sm leading-relaxed text-slate-300">{projectName || "Untitled project"} exports a 2D drafting projection and a minimal IFC4 coordination model.</p>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">Proxy geometry, section cuts, infrastructure forms, and BOQ quantities are approximate planning outputs. Confirm dimensions in authoring software.</p>
-          <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/40 p-2 text-xs text-slate-400">
+          {projectId && <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/40 p-2 text-xs text-slate-400">
             <p role={cadStatus.status === "error" ? "alert" : "status"} className={dwgReadiness.available ? "text-cyan-300" : "text-amber-300"}>{dwgReadiness.label}</p>
             <p className="mt-1">{dwgReadiness.message}</p>
             {cadStatus.status === "error" && <Button className="mt-2" size="sm" variant="outline" onClick={() => setCapabilityAttempt(value => value + 1)}>Retry DWG availability</Button>}
             {dwgReadiness.available && <p className="mt-1">Configuration permits queuing; this check does not verify a completed conversion or downstream drawing fidelity.</p>}
-           </div>
+           </div>}
            <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/40 p-2 text-xs">
              <div className="flex flex-wrap items-center gap-2"><Badge tone={ifcReport.valid ? "cyan" : "rose"}>{ifcReport.valid ? "Internal IFC checks passed" : "Internal IFC checks blocked"}</Badge><Badge tone={ifcProfile.valid ? "cyan" : "amber"}>{ifcProfile.valid ? "Internal reference preflight passed" : "Internal reference preflight needs work"}</Badge><span className="text-slate-500">{ifcReport.parsedEntities} entities · {ifcReport.guidCount} GUIDs · internal round-trip {ifcReport.normalized ? "stable" : "changed"}</span></div>
              <p className="mt-2 text-slate-400">These are Groundwork's internal checks. Third-party interoperability, complete geometry coverage and construction suitability have not been established by this preflight.</p>
@@ -231,8 +231,10 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
           <Button onClick={() => void exportFile("dxf")}>Download DXF</Button>
           <Button variant="secondary" onClick={() => download(`${stem}-engineering-declaration.json`, JSON.stringify(engineeringExchangeProvenance(design.engineeringBasis), null, 2), "application/json")}>Engineering declaration JSON</Button>
            <Button variant="secondary" disabled={!ifcReport.valid} title={ifcReport.valid ? "" : "Resolve IFC validation errors first"} onClick={() => void exportFile("ifc")}>Download IFC STEP</Button>
+          {projectId && <>
           <Link className="rounded-xl border border-slate-700 p-3 text-center text-sm sm:col-span-2" to={`/exchange${projectId ? `?project=${encodeURIComponent(projectId)}` : ""}`} onClick={() => setOpen(false)}>View DWG availability and jobs</Link>
           <p className="text-xs text-slate-400 sm:col-span-2">Download the current DXF, then submit it in the exchange workbench. LibreDWG conversion preserves the captured source; review the drawing for unsupported entities.</p>
+          </>}
           <Button variant="secondary" onClick={() => void exportBcf()}>Download BCF coordination package</Button>
           <Button variant="outline" onClick={() => download(`${stem}-ifc-validation.json`, JSON.stringify({ scope: "Groundwork internal IFC preflight", thirdPartyInteroperability: "not-verified", constructionSuitability: "not-assessed", roundTrip: ifcReport, profile: ifcProfile }, null, 2), "application/json")}>Download internal IFC check report</Button>
           <p className="text-xs text-slate-500">{ifcReport.sourceRoundTrip?.scope} {ifcReport.sourceRoundTrip?.checkedEntities ?? 0} source entities checked.</p>
@@ -259,8 +261,10 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
               {pdfPreflight.warnings.map(warning => <li key={warning}>{warning}</li>)}
             </ul>}
             <Button className="w-full" disabled={pdfPreflight.errors.length > 0} onClick={exportSheets}>Download review PDF</Button>
+            {projectId && <>
             <Button className="w-full" variant="secondary" loading={packaging} disabled={savedRevision === undefined || pdfPreflight.errors.length > 0} onClick={() => void exportSavedReview()}>Download saved revision package (ZIP)</Button>
             <p className="text-xs text-slate-400">{savedRevision === undefined ? "Save or reload the project to package an exact revision." : `Revision ${savedRevision} · review PDF, layered DXF and file checksums.`}</p>
+            </>}
           </section>}
         </div>
       </Modal>
