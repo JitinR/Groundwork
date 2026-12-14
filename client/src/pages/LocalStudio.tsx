@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CadWorkspace } from "../components/CadWorkspace";
 import { useToast } from "../components/Toast";
 import { Button, Input, Modal } from "../components/ui";
-import { compareDrawing, drawingKey, keepVersion, listVersions, openDrawing, saveDrawing, versionPrefix } from "../lib/localDrawing";
+import { compareDrawing, drawingKey, keepVersion, listVersions, openDrawing, recoverySlot, saveDrawing, versionPrefix } from "../lib/localDrawing";
 import { cadObjects } from "../lib/cadModel";
 import type { Design } from "../types";
 import "../components/workspace.css";
@@ -22,6 +22,8 @@ export default function LocalStudio() {
   const [name, setName] = useState("");
   const [problem, setProblem] = useState(initial.problem);
   const [library, setLibrary] = useState<ReturnType<typeof listVersions>>({ versions: [], skipped: 0 });
+  const [recovery, setRecovery] = useState<ReturnType<typeof recoverySlot> | null>(null);
+  const [recoveryError, setRecoveryError] = useState("");
   const previous = useRef(initial.stored);
   const current = useRef(design);
   const busy = useRef(false);
@@ -52,6 +54,31 @@ export default function LocalStudio() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+
+  useEffect(() => {
+    if (!recovery || !dirty) return;
+    let pending = true;
+    const flush = () => {
+      if (!pending) return;
+      pending = false;
+      try {
+        recovery.write(browserStore(), design);
+        if (open) refresh();
+      } catch (error) {
+        setRecovery(null);
+        setRecoveryError(error instanceof Error ? "Recovery stopped. " + error.message : "Storage unavailable. Download a transfer file.");
+      }
+    };
+    const timer = window.setTimeout(flush, 800);
+    const hide = () => { if (document.hidden) flush(); };
+    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, [recovery, design, dirty, open]);
 
   function edit(next: Design) {
     current.current = next;
@@ -111,6 +138,17 @@ export default function LocalStudio() {
     } finally { setPackaging(false); }
   }
 
+  async function transfer() {
+    const snapshot = current.current;
+    setPackaging(true);
+    try {
+      const [{ transferFile }, { download }] = await Promise.all([import("../lib/drawingTransfer"), import("../lib/download")]);
+      download("room.groundwork.json", await transferFile(snapshot), "application/json");
+    } catch (error) {
+      toast.push({ title: "Transfer unavailable", description: error instanceof Error ? error.message : "Check the drawing.", tone: "error" });
+    } finally { setPackaging(false); }
+  }
+
   function restore(next: Design) {
     if (busy.current || changed) return;
     if (dirty && !capture("Before restore")) return;
@@ -122,7 +160,7 @@ export default function LocalStudio() {
 
   const notice = changed ? "Another tab changed the working drawing. Save your work as a named version, then reload this tab to compare." : "";
   return <main className="local-studio">
-    {!open && (notice || problem) && <p role="alert">{notice} {problem}</p>}
+    {!open && (notice || problem || recoveryError) && <p role="alert">{notice} {problem} {recoveryError}</p>}
     <CadWorkspace
       key={generation}
       design={design}
@@ -142,7 +180,14 @@ export default function LocalStudio() {
     <Modal open={open} onClose={() => { if (!packaging) setOpen(false); }} title="Drawing versions">
       <div className="space-y-4 text-sm">
         <p>Keep options in this browser. Anyone using this browser profile can open them. Clearing site data removes them.</p>
-        {(notice || problem) && <p role="alert">{notice} {problem}</p>}
+        {(notice || problem || recoveryError) && <p role="alert">{notice} {problem} {recoveryError}</p>}
+        <label className="flex gap-2 items-start">
+          <input type="checkbox" checked={!!recovery} onChange={event => {
+            setRecoveryError("");
+            setRecovery(event.target.checked ? recoverySlot() : null);
+          }} />
+          <span><strong>Automatic recovery for this tab</strong><br />After an edit pauses, keep one rolling copy in Versions. Save locally still updates the main drawing. Enabling a new session starts a separate copy.</span>
+        </label>
         <form className="flex items-end gap-2 flex-wrap" onSubmit={event => {
           event.preventDefault();
           if (capture(name)) toast.push({ title: "Version saved in this browser", tone: "success" });
@@ -150,6 +195,12 @@ export default function LocalStudio() {
           <Input label="Version name" value={name} placeholder="Option A" maxLength={60} required onChange={e => setName(e.target.value)} />
           <Button type="submit" disabled={!name.trim()}>Keep version</Button>
         </form>
+        <details className="rounded-lg border border-slate-700 p-3">
+          <summary className="cursor-pointer font-semibold">Continue on another device</summary>
+          <p className="py-2">Download the current drawing, including unsaved edits. This unencrypted file excludes other versions. Keep it private.</p>
+          <Button size="sm" disabled={packaging} onClick={() => void transfer()}>Download transfer file</Button>
+          <p className="pt-2">On the other device, sign in to Groundwork and choose My projects → New project → Import transfer file. First time here? Create an account and verify your email first.</p>
+        </details>
         <p>Compare a version (A) with the working drawing (B). Each ZIP contains both PDFs, DXFs and IFCs, object changes, quantities and checksums. Opening a version keeps unsaved edits in a separate copy.</p>
         {library.skipped > 0 && <p role="alert">{library.skipped} unreadable copies left untouched.</p>}
         {open && library.versions.map(item => {
@@ -163,7 +214,7 @@ export default function LocalStudio() {
               <Button size="sm" disabled={saving || changed || packaging} onClick={() => restore(item.design)}>Open as draft</Button>
               <Button size="sm" variant="ghost" disabled={packaging} onClick={() => {
                 if (!window.confirm("Remove this saved version from this browser? This cannot be undone.")) return;
-                try { browserStore().removeItem(item.key); refresh(); }
+                try { browserStore().removeItem(item.key); if (item.key === recovery?.key) setRecovery(null); refresh(); }
                 catch { setProblem("Could not remove the version."); }
               }}>Remove version</Button>
             </div>

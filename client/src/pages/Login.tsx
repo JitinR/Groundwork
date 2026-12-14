@@ -114,6 +114,7 @@ export function Login() {
           <h1 className="text-2xl font-bold text-slate-100">Welcome back</h1>
           <p className="mt-1 text-sm text-slate-400">Sign in to your design studio workspace.</p>
 
+          <p className="my-3 text-sm text-slate-300">New to Groundwork? <Link to="/signup" className="font-semibold text-emerald-400 underline">Create an account</Link> and verify your email before using an email code.</p>
           <div className="public-auth-mode" role="group" aria-label="Sign-in method">
             <button
               type="button"
@@ -181,7 +182,7 @@ export function Login() {
                 Send me a code
               </Button>
               <p className="text-center text-xs text-slate-500">
-                No password needed — we'll email a one-time login code to the address on your account.
+                Use the same address you verified at signup. Enter the six-digit code here.
               </p>
             </form>
           )}
@@ -234,12 +235,9 @@ export function Login() {
             <Button type="button" variant="secondary" disabled={!organizationId.trim() || loading} onClick={() => window.location.assign(`/api/sso/${encodeURIComponent(organizationId.trim())}/start`)}>Continue with organization SSO</Button>
             <p className="text-xs text-slate-400">Use the ID supplied by your administrator. Link your existing account from Organizations before your first SSO sign-in.</p>
           </details>
-          <p className="mt-6 text-center text-sm text-slate-400">
-            No account yet?{" "}
-            <Link to="/signup" className="font-semibold text-emerald-400 hover:text-emerald-300">
-              Create one
-            </Link>
-          </p>
+          {mode === "otp" && otpRequested && <p className="mt-4 text-sm text-slate-300">
+            No message? Check spam and confirm this email is registered. For a first visit, <Link to="/signup" className="underline">sign up here</Link>.
+          </p>}
         </Card>
     </AuthShell>
   );

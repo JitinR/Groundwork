@@ -131,3 +131,49 @@ test("implicit Ground keeps the measured floor flush with the wall bases in BIM 
     for (const wall of walls) assert.equal(slab.yM + slab.heightM, wall.geometry.yM);
   }
 });
+
+test("a portable drawing preserves the exact revision and carries no other versions", async () => {
+  const { transferFile, readTransfer } = await import("../src/lib/drawingTransfer");
+  const store = fixture();
+  const { design } = openDrawing(() => store);
+  keepVersion(store, design, "Not included in the file");
+  cadObjects(design)[1].label = "北 wall – revised";
+  const content = await transferFile(design);
+  assert.ok(!content.includes("Not included in the file"));
+  assert.deepEqual(JSON.parse(await readTransfer(new Blob([content]))), JSON.parse(JSON.stringify(design)));
+  assert.equal(store.length, 1);
+});
+
+test("transfer rejects damaged, unrelated, oversized and unsupported room files", async () => {
+  const { transferFile, readTransfer } = await import("../src/lib/drawingTransfer");
+  const { design } = openDrawing(() => fixture());
+  const content = await transferFile(design);
+  const data = JSON.parse(content);
+  data.design.drafts[0].w = 0;
+  for (const input of [JSON.stringify(data), "{}", "", content.slice(0, -1), content.replace("groundwork-room-v1","groundwork-room-v2")]) {
+    await assert.rejects(readTransfer(new Blob([input])));
+  }
+  await assert.rejects(readTransfer(new Blob([new Uint8Array(3_000_001)])), /3 MB/);
+  design.room.widthMm = 0;
+  await assert.rejects(transferFile(design), /room drawing/);
+});
+
+test("rolling recovery never replaces main, manual or other-tab drawings or revives deleted copies", async () => {
+  const { recoverySlot } = await import("../src/lib/localDrawing");
+  const store = fixture(), { design } = openDrawing(() => store);
+  const original = await saveDrawing(store, design, null);
+  const manual = keepVersion(store, design, "Manual");
+  const first = recoverySlot(), second = recoverySlot();
+  first.write(store, design);
+  second.write(store, design);
+  const untouched = [store.getItem(manual), store.getItem(second.key)];
+  design.drafts![1].label = "Adjusted";
+  first.write(store, design);
+  assert.equal(store.length, 4);
+  assert.equal(store.getItem(drawingKey), original);
+  assert.deepEqual([store.getItem(manual), store.getItem(second.key)], untouched);
+  assert.equal(listVersions(store).versions.find(v => v.key === first.key)?.design.drafts?.[1].label, "Adjusted");
+  store.setItem(first.key, "other copy");
+  assert.throws(() => first.write(store, design), /changed or was removed/);
+  assert.equal(store.getItem(first.key), "other copy");
+});

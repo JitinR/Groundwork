@@ -209,3 +209,33 @@ test("the object budget is bounded and a 10,000-object top projection remains su
   const excessiveArc = { ...createCadObject("arc"), radiusM: 10_000, startAngleDeg: 0, endAngleDeg: 359 };
   assert.throws(() => projectCadDocumentation(model(excessiveArc), { kind: "plan", orientation: "north" }), /tolerance budget/);
 });
+
+test("multi-level sheet creation preserves the existing issue and skips unhosted or hidden-only levels", async () => {
+  const { addLevelPlans } = await import("../src/lib/levelSheets");
+  const { defaultDocumentation } = await import("../src/lib/documentation");
+  const levels = [0, 3, 6, 9].map((elevation, index) => ({ id: "floor-" + index, name: "Floor " + index, elevation, floorHeight: 3 }));
+  const design = model(...levels.map((level, i) => ({ ...createCadObject("wall", level), visible: i < 3 })), createCadObject("slab"));
+  design.cad = { version: 1, revision: 4, levels };
+  const docs = defaultDocumentation();
+  docs.views.push({ ...docs.views[0], id: "existing", levelId: levels[0].id, scale: "1:50" });
+  const next = addLevelPlans(design, docs);
+  assert.equal(next.sheets.length, docs.sheets.length + 3);
+  assert.equal(next.views.length, docs.views.length + 2);
+  assert.deepEqual(next.sheets.slice(-3).map(s => s.number), ["A-102", "A-103", "A-104"]);
+  assert.deepEqual(next.sheets.at(-3)?.viewIds, ["existing"]);
+  assert.equal(next.views.find(v => v.id === "existing")?.scale, "1:50");
+  assert.deepEqual(addLevelPlans(design, next), next);
+  for (const view of next.views.filter(v=>v.levelId)) assert.equal(projectCadDocumentation(design, view).includedObjectIds.length, 1);
+});
+
+test("section helper uses the actual north or east centre and refuses an empty gap", async () => {
+  const { centreSection } = await import("../src/lib/levelSheets");
+  const wall = { ...createCadObject("wall"), x: 7, z: -4, w: 6, h: 3, d: .2 };
+  const view = { id: "section", kind: "section", orientation: "custom", visible: true, scale: "1:100", name:"Cross section" } as const;
+  const north = centreSection(model(wall), view)!;
+  assert.deepEqual(north.section, {axis:"z",offsetM:-4});
+  assert.equal(north.orientation,"north");
+  assert.deepEqual(centreSection(model(wall), {...view, orientation:"east"})?.section, {axis:"x",offsetM:7});
+  assert.equal(centreSection(model(wall), north), null);
+  assert.equal(centreSection(model(wall, {...wall, z:4, id:"other"}), view), null);
+});

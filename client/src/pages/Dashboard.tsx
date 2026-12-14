@@ -41,6 +41,7 @@ export function Dashboard() {
   const [newType, setNewType] = useState<ProjectType>("residential");
   const [creating, setCreating] = useState(false);
   const [browserDrawing, setBrowserDrawing] = useState<string | null>(null);
+  const [transfer, setTransfer] = useState<{ file: File; account: string } | null>(null);
   const [includeDrawing, setIncludeDrawing] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<Project | null>(null);
@@ -81,6 +82,7 @@ export function Dashboard() {
   useEffect(() => {
     let active = true;
     setBrowserDrawing(null);
+    setTransfer(null);
     setIncludeDrawing(false);
     if (showNew) void import("../lib/localDrawing").then(({ drawingKey, readDrawing }) => {
       const raw = localStorage.getItem(drawingKey);
@@ -93,14 +95,19 @@ export function Dashboard() {
     if (!newName.trim() || creating) return;
     setCreating(true);
     try {
-      if (includeDrawing) {
+      let copy: { designData: string; accountId: string } | undefined;
+      if (transfer) {
+        if (!user || transfer.account !== user.id) throw new Error("Reopen New project and reselect your file for this account.");
+        const { readTransfer } = await import("../lib/drawingTransfer");
+        copy = { designData: await readTransfer(transfer.file), accountId: user.id };
+      } else if (includeDrawing) {
         const { drawingKey } = await import("../lib/localDrawing");
         if (!user || !browserDrawing || browserDrawing !== localStorage.getItem(drawingKey)) {
           throw new Error("The saved drawing changed. Close this dialog and reopen New project.");
         }
+        copy = { designData: browserDrawing, accountId: user.id };
       }
-      const project = await createProject(newName.trim(), includeDrawing ? "house" : newType,
-        includeDrawing && browserDrawing && user ? { designData: browserDrawing, accountId: user.id } : undefined);
+      const project = await createProject(newName.trim(), copy ? "house" : newType, copy);
       await load();
       setShowNew(false); setNewName(""); setNewType("residential");
       navigate(`/editor/${project.id}`);
@@ -180,10 +187,23 @@ export function Dashboard() {
       </section>
       <section className="studio-workspace-shortcuts" aria-label="Explore design workspaces"><Link to="/geometry"><span className="studio-shortcut-number">01 / DESIGN</span><strong>Geometry & rendering<Icon path="M7 17 17 7M7 7h10v10" /></strong><p>Give every detail a new dimension.</p><div className="studio-shortcut-shape shortcut-cube" aria-hidden="true"><i /><i /><i /></div></Link><Link to="/engineering"><span className="studio-shortcut-number">02 / ANALYSE</span><strong>Engineering<Icon path="M7 17 17 7M7 7h10v10" /></strong><p>Build on a considered foundation.</p><div className="studio-shortcut-shape shortcut-columns" aria-hidden="true"><i /><i /><i /></div></Link><Link to="/exchange"><span className="studio-shortcut-number">03 / CONNECT</span><strong>BIM & civil exchange<Icon path="M7 17 17 7M7 7h10v10" /></strong><p>Keep your project moving forward.</p><div className="studio-shortcut-shape shortcut-planes" aria-hidden="true"><i /><i /><i /></div></Link></section>
       {plans?.isDemo && <p className="studio-demo-note">Demo billing mode · No real charges</p>}
-      <Modal open={showNew} onClose={() => { if (!creating) setShowNew(false); }} title="Start something new" wide><form onSubmit={(event) => { event.preventDefault(); void create(); }} className="studio-create-form"><p className="studio-modal-intro">Every great space begins with an idea. Name your project and choose the kind of world you want to build.</p><Input label="Project name" placeholder="e.g. The courtyard residence" value={newName} onChange={(event) => setNewName(event.target.value)} autoFocus required maxLength={80} disabled={creating} />{browserDrawing && <label className="flex gap-3 items-start py-3">
+      <Modal open={showNew} onClose={() => { if (!creating) setShowNew(false); }} title="Start something new" wide><form onSubmit={(event) => { event.preventDefault(); void create(); }} className="studio-create-form"><p className="studio-modal-intro">Start fresh or copy a room drawing into a new project.</p><Input label="Project name" placeholder="e.g. The courtyard residence" value={newName} onChange={(event) => setNewName(event.target.value)} autoFocus required maxLength={80} disabled={creating} />{browserDrawing && !transfer && <label className="flex gap-3 items-start py-3">
         <input type="checkbox" disabled={creating} checked={includeDrawing} onChange={event => setIncludeDrawing(event.target.checked)} />
         <span><strong>Use browser drawing</strong><br />Copy the last locally saved drawing to a new interior project in {user?.email}. The original and its named versions stay in this browser.</span>
-      </label>}<fieldset hidden={includeDrawing} disabled={creating || includeDrawing} className="studio-project-types"><legend>What are you designing?</legend>{TYPE_GROUPS.map((group) => <div key={group.label} className="studio-type-group"><div className="studio-type-group-label"><strong>{group.label}</strong><span>{group.description}</span></div><div className="studio-type-options">{group.types.map((type) => <button key={type} type="button" onClick={() => setNewType(type)} aria-pressed={newType === type} className={cn("studio-type-option", newType === type && "is-selected")}><Icon path={group.label === "Infrastructure" ? "M3 20V4h18v16M8 4v16m8-16v16M3 12h18" : type === "house" ? "m3 10 9-7 9 7M5 9v12h14V9M9 21v-8h6v8" : "M4 21V3h16v18M8 7h2m4 0h2M8 11h2m4 0h2M8 15h2m4 0h2M10 21v-3h4v3"} /><span>{PROJECT_TYPE_LABELS[type]}</span><span className="studio-type-check"><Icon path="m5 12 4 4L19 6" /></span></button>)}</div></div>)}</fieldset><div className="studio-modal-actions"><Button type="button" variant="ghost" disabled={creating} onClick={() => setShowNew(false)}>Cancel</Button><Button type="submit" loading={creating} disabled={!newName.trim()}>Create & open<Icon path="M5 12h14m-5-5 5 5-5 5" /></Button></div></form></Modal>
+      </label>}
+        {!includeDrawing && user && <div className="space-y-2 py-3">
+          <label className="block text-sm font-semibold">Import transfer file
+            <input key={user.id} className="block w-full py-2 text-xs" type="file" accept=".json,application/json" disabled={creating}
+              onChange={e => { const file = e.target.files?.[0]; setTransfer(file ? { file, account: user.id } : null); }} />
+          </label>
+          <p className="text-xs">{transfer ? `Create & open will upload this drawing to ${user.email} as a new interior project.` : "Optional · Choose a private .groundwork.json file from Versions, up to 3 MB."}</p>
+          {transfer && <Button type="button" variant="ghost" disabled={creating} onClick={e => {
+            const input = e.currentTarget.form?.querySelector<HTMLInputElement>('input[type="file"]');
+            if (input) input.value = "";
+            setTransfer(null);
+          }}>Clear file</Button>}
+        </div>}
+        <fieldset hidden={includeDrawing || !!transfer} disabled={creating || includeDrawing || !!transfer} className="studio-project-types"><legend>What are you designing?</legend>{TYPE_GROUPS.map((group) => <div key={group.label} className="studio-type-group"><div className="studio-type-group-label"><strong>{group.label}</strong><span>{group.description}</span></div><div className="studio-type-options">{group.types.map((type) => <button key={type} type="button" onClick={() => setNewType(type)} aria-pressed={newType === type} className={cn("studio-type-option", newType === type && "is-selected")}><Icon path={group.label === "Infrastructure" ? "M3 20V4h18v16M8 4v16m8-16v16M3 12h18" : type === "house" ? "m3 10 9-7 9 7M5 9v12h14V9M9 21v-8h6v8" : "M4 21V3h16v18M8 7h2m4 0h2M8 11h2m4 0h2M8 15h2m4 0h2M10 21v-3h4v3"} /><span>{PROJECT_TYPE_LABELS[type]}</span><span className="studio-type-check"><Icon path="m5 12 4 4L19 6" /></span></button>)}</div></div>)}</fieldset><div className="studio-modal-actions"><Button type="button" variant="ghost" disabled={creating} onClick={() => setShowNew(false)}>Cancel</Button><Button type="submit" loading={creating} disabled={!newName.trim()}>Create & open<Icon path="M5 12h14m-5-5 5 5-5 5" /></Button></div></form></Modal>
       <Modal open={Boolean(libraryProject)} onClose={() => { if (!libraryBusy) setLibraryProject(null); }} title={`Organize ${libraryProject?.name ?? "project"}`}><form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void organize(); }}><Input label="Folder" value={folder} onChange={(event) => setFolder(event.target.value)} maxLength={80} placeholder="Campus / Building A" list="project-folders" disabled={libraryBusy} /><datalist id="project-folders">{folders.map((name) => <option key={name} value={name} />)}</datalist><Toggle checked={isTemplate} onChange={setIsTemplate} label="Use this project as a template" /><p className="studio-modal-intro">Templates remain accessible to their existing project members. Using a template creates a separate owned design without its photos, permissions, history or share links.</p><div className="studio-modal-actions"><Button type="button" variant="ghost" disabled={libraryBusy} onClick={() => setLibraryProject(null)}>Cancel</Button><Button type="submit" loading={libraryBusy}>Save changes</Button></div></form></Modal>
       <Modal open={Boolean(copyProject)} onClose={() => { if (!copyBusy) setCopyProject(null); }} title={copyProject?.isTemplate ? "Create from template" : "Duplicate project"}><form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void duplicate(); }}><Input label="New project name" value={copyName} onChange={(event) => setCopyName(event.target.value)} minLength={1} maxLength={80} required disabled={copyBusy} /><p className="studio-modal-intro">Copies the saved design and dimensions into your account. Photos, team access, history and share links remain with the source.</p><div className="studio-modal-actions"><Button type="button" variant="ghost" disabled={copyBusy} onClick={() => setCopyProject(null)}>Cancel</Button><Button type="submit" loading={copyBusy} disabled={!copyName.trim()}>Create & open</Button></div></form></Modal>
       <Modal open={Boolean(confirmDelete)} onClose={() => { if (!deleteBusy) setConfirmDelete(null); }} title="Delete this project?"><p className="studio-modal-intro"><strong>{confirmDelete?.name}</strong> and its design data will be permanently deleted. This cannot be undone.</p><div className="studio-modal-actions"><Button variant="ghost" disabled={deleteBusy} onClick={() => setConfirmDelete(null)}>Keep project</Button><Button variant="danger" loading={deleteBusy} onClick={() => void remove()}>Delete forever</Button></div></Modal>

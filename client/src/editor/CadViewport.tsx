@@ -260,7 +260,7 @@ export function CadViewport(props: Props) {
   },[]);
   useEffect(()=>{controller.current?.sync();},[props.design,props.selectedId,props.discipline,props.levelId,props.workingElevation,props.displayMode,props.snapEnabled,props.gridM,props.symmetric,props.readOnly,props.sectionElevation,props.tool,props.activeSystem,props.highlightedIds]);
   useEffect(()=>{controller.current?.api.setProjection(props.projection);},[props.projection]);
-  return <div className="cad-viewport" ref={container} style={{position:"absolute",inset:"35px 0 0",overflow:"hidden"}}>
+  return <div className="cad-viewport" ref={container} style={{position:"absolute",inset:"var(--cad-camera-height, 35px) 0 0",overflow:"hidden"}}>
     <div ref={dimensionOverlay} style={{position:"absolute",inset:0,pointerEvents:"none",zIndex:3}} />
     {["electrical","plumbing","coordination"].includes(props.discipline)&&<div aria-label="Connection symbol legend" style={{position:"absolute",top:10,left:10,zIndex:4,pointerEvents:"none",fontSize:9,lineHeight:1.65,color:"var(--cad-ink,#dce5e9)",background:"var(--cad-panel,#192128)",padding:"5px 7px",border:"1px solid var(--cad-line,#46555d)",opacity:.92}}><div><span style={{color:"#a5d68d"}}>●</span> Connected junction · <span>○</span> Open endpoint</div><div><span style={{color:"#efb375"}}>◆</span> Broken connection · crossing alone ≠ connection</div>{props.discipline!=="electrical"&&<div>→ Authored route direction, not solved hydraulic flow</div>}</div>}
     <div aria-label="Viewport orientation cube" style={{position:"absolute",right:14,top:14,zIndex:4,display:"flex",flexDirection:"column",alignItems:"center",gap:7,color:"#bfd0d9",fontSize:9}}>

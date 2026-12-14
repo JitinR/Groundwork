@@ -47,6 +47,23 @@ export async function saveDrawing(storage: Store, design: Design, expected: stri
   return locks ? locks.request(drawingKey, write) : write();
 }
 
+// Keep one independently named recovery slot per editing session. A rolling
+// copy never updates the primary drawing, a manual version, or another tab.
+export function recoverySlot() {
+  const key = versionPrefix + "recovery." + crypto.randomUUID();
+  let written: string | null = null;
+  return {
+    key,
+    write(storage: Store, design: Design) {
+      validateDocument(design);
+      if (storage.getItem(key) !== written) throw new Error("Recovery copy changed or was removed. Enable recovery again to start a new copy.");
+      const raw = JSON.stringify({ name: "Automatic recovery", createdAt: Date.now(), design });
+      storage.setItem(key, raw);
+      written = raw;
+    },
+  };
+}
+
 export function keepVersion(storage: Store, design: Design, name: string) {
   validateDocument(design);
   const title = name.trim();

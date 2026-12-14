@@ -14,6 +14,7 @@ import { buildIfcStep, inspectGroundworkIfcSources, validateIfcProfile, validate
 import { buildBcfZip } from "../lib/bcf";
 import { technicalGraphicsSettings } from "../lib/technicalGraphics";
 import { engineeringExchangeProvenance } from "../lib/exchangeProvenance";
+import { addLevelPlans, centreSection, missingLevelPlans } from "../lib/levelSheets";
 import { cadLevels, cadObjects } from "../lib/cadModel";
 import { prepareReviewSheetPdf } from "../lib/sheets";
 import { buildDxf, dxfExportScope } from "../lib/dxf";
@@ -41,6 +42,9 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
     catch (error) { return { build: null, warnings: [], errors: [error instanceof Error ? error.message : "The PDF preflight failed."] }; }
   }, [open, design]);
   const docs = documentationFor(design);
+  const planGaps = open && onChange && cadLevels(design).length > 1 ? missingLevelPlans(design, docs) : [];
+  const missingCut = open && onChange && cadObjects(design).length
+    ? docs.views.find(v => v.visible && v.kind === "section" && !v.section) : undefined;
   const compliance = validateDesign(design);
   const dxfScope = useMemo(() => open ? dxfExportScope(design) : undefined, [open, design]);
   const dxfLevel = dxfScope && dxfScope.levels.length > 1 ? dxfScope.levels.find(level => level.id === dxfLevelId && level.objectCount) : undefined;
@@ -157,6 +161,29 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
           </div>
           <p className="mt-2 text-xs text-slate-500">Changes are saved with the design and are used by the PDF sheet set.</p>
         </div>
+        {(planGaps.length > 0 || missingCut) && <section className="mb-4 space-y-3 rounded-xl border border-slate-700 p-3" aria-label="Drawing setup">
+          <h3 className="font-semibold">Drawing setup</h3>
+          {planGaps.length > 0 && <>
+            <p>Levels without a dedicated plan sheet · {planGaps.map(l => l.name).join(", ")}</p>
+            <p className="text-xs">New views use a 1:100 top projection of visible, level-hosted CAD objects. Existing plan views keep their scale. Check sheet fit before issue.</p>
+            <Button size="sm" onClick={() => {
+              try { updateDocs(addLevelPlans(design, docs)); }
+              catch (e) { toast.push({ title: "Could not add plan sheets", description: e instanceof Error ? e.message : "Check level geometry.", tone: "error" }); }
+            }}>Add missing plan sheets</Button>
+          </>}
+          {missingCut && <>
+            <p>{missingCut.name} needs a cut plane. Set a vertical cut through the centre of its visible CAD bounds facing {missingCut.orientation === "custom" ? "north" : missingCut.orientation}, or enter a custom cut below.</p>
+            <Button size="sm" onClick={() => {
+              try {
+                const cut = centreSection(design, missingCut);
+                if (!cut) throw new Error("The centre misses the model. Choose an offset in the section editor.");
+                update<DocumentationView>("views", cut.id, cut);
+              } catch (e) {
+                toast.push({ title: "Choose a manual cut", description: e instanceof Error ? e.message : "Check the view.", tone: "error" });
+              }
+            }}>Set centre section</Button>
+          </>}
+        </section>}
         {open && <DocumentationEditor design={design} docs={docs} stem={stem} add={add} update={update} remove={remove} />}
         <section className="mt-3 rounded-xl border border-slate-700 bg-slate-950/30 p-3">
           <p className="gw-kicker">Technical graphics</p>
