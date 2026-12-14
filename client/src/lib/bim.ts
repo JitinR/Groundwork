@@ -41,30 +41,32 @@ function reviewEntity(marker: ReviewMarker): ExchangeEntity {
 export function buildBimExchange(design: Design): string {
   const entities: ExchangeEntity[] = [];
   const room = design.room;
-  entities.push(entity("room", "SPACE", {
-    name: "Room shell",
-    geometry: { kind: "box", xM: room.widthMm / 2000, zM: room.depthMm / 2000, widthM: room.widthMm / 1000, depthM: room.depthMm / 1000, heightM: room.wallHeightMm / 1000 },
-    properties: { wallColor: room.wallColor, floorColor: room.floorColor },
-  }));
-  const roomWidth = room.widthMm / 1000;
-  const roomDepth = room.depthMm / 1000;
-  const roomHeight = room.wallHeightMm / 1000;
-  entities.push(
-    entity("room-slab", "SLAB", {
-      name: "Room floor slab",
-      geometry: { kind: "box", xM: roomWidth / 2, zM: roomDepth / 2, widthM: roomWidth, depthM: roomDepth, heightM: 0.15 },
-      properties: { approximation: "Nominal room floor slab; thickness is an exchange default." },
-    }),
-    entity("room-roof", "ROOF", {
-      name: "Room roof",
-      geometry: { kind: "box", xM: roomWidth / 2, zM: roomDepth / 2, yM: roomHeight, widthM: roomWidth, depthM: roomDepth, heightM: 0.15 },
-      properties: { approximation: "Nominal flat roof; roof build-up and drainage are not modeled." },
-    }),
-    entity("room-wall-north", "WALL", { name: "North wall", geometry: { kind: "box", xM: roomWidth / 2, zM: 0, widthM: roomWidth, depthM: 0.15, heightM: roomHeight } }),
-    entity("room-wall-south", "WALL", { name: "South wall", geometry: { kind: "box", xM: roomWidth / 2, zM: roomDepth, widthM: roomWidth, depthM: 0.15, heightM: roomHeight } }),
-    entity("room-wall-east", "WALL", { name: "East wall", geometry: { kind: "box", xM: roomWidth, zM: roomDepth / 2, widthM: 0.15, depthM: roomDepth, heightM: roomHeight } }),
-    entity("room-wall-west", "WALL", { name: "West wall", geometry: { kind: "box", xM: 0, zM: roomDepth / 2, widthM: 0.15, depthM: roomDepth, heightM: roomHeight } }),
-  );
+  if (!design.cad?.authoredRoomShell || design.community || design.infra) {
+    entities.push(entity("room", "SPACE", {
+      name: "Room shell",
+      geometry: { kind: "box", xM: room.widthMm / 2000, zM: room.depthMm / 2000, widthM: room.widthMm / 1000, depthM: room.depthMm / 1000, heightM: room.wallHeightMm / 1000 },
+      properties: { wallColor: room.wallColor, floorColor: room.floorColor },
+    }));
+    const roomWidth = room.widthMm / 1000;
+    const roomDepth = room.depthMm / 1000;
+    const roomHeight = room.wallHeightMm / 1000;
+    entities.push(
+      entity("room-slab", "SLAB", {
+        name: "Room floor slab",
+        geometry: { kind: "box", xM: roomWidth / 2, zM: roomDepth / 2, widthM: roomWidth, depthM: roomDepth, heightM: 0.15 },
+        properties: { approximation: "Nominal room floor slab; thickness is an exchange default." },
+      }),
+      entity("room-roof", "ROOF", {
+        name: "Room roof",
+        geometry: { kind: "box", xM: roomWidth / 2, zM: roomDepth / 2, yM: roomHeight, widthM: roomWidth, depthM: roomDepth, heightM: 0.15 },
+        properties: { approximation: "Nominal flat roof; roof build-up and drainage are not modeled." },
+      }),
+      entity("room-wall-north", "WALL", { name: "North wall", geometry: { kind: "box", xM: roomWidth / 2, zM: 0, widthM: roomWidth, depthM: 0.15, heightM: roomHeight } }),
+      entity("room-wall-south", "WALL", { name: "South wall", geometry: { kind: "box", xM: roomWidth / 2, zM: roomDepth, widthM: roomWidth, depthM: 0.15, heightM: roomHeight } }),
+      entity("room-wall-east", "WALL", { name: "East wall", geometry: { kind: "box", xM: roomWidth, zM: roomDepth / 2, widthM: 0.15, depthM: roomDepth, heightM: roomHeight } }),
+      entity("room-wall-west", "WALL", { name: "West wall", geometry: { kind: "box", xM: 0, zM: roomDepth / 2, widthM: 0.15, depthM: roomDepth, heightM: roomHeight } }),
+    );
+  }
 
   for (const item of design.furniture) {
     entities.push(entity(item.id, "FURNISHING", {
@@ -796,4 +798,3 @@ export function buildBimScheduleCsv(design: Design): string {
   }
   return rows.join("\n") + "\n";
 }
-

@@ -99,3 +99,22 @@ test("an A/B ZIP reopens with both complete review sets, changed IDs and matchin
       manifest.files.find((item: { name: string }) => item.name === "B" + extension).sha256);
   }
 });
+
+test("measured rooms and older guest saves exchange only the authored shell", async () => {
+  const { buildIfcStep } = await import("../src/lib/bim");
+  const { dxfExportScope } = await import("../src/lib/dxf");
+  const { defaultDesign } = await import("../src/types");
+  const store = fixture();
+  const { design } = openDrawing(() => store);
+  assert.equal(design.cad?.authoredRoomShell, true);
+  design.room.widthMm = 9100;
+  delete design.cad!.authoredRoomShell;
+  store.setItem(drawingKey, JSON.stringify(design));
+  const migrated = openDrawing(() => store).design;
+  const step = buildIfcStep(migrated);
+  assert.equal(step.match(/=IFCWALL\(/gi)?.length, 5);
+  assert.equal(step.match(/=IFCSLAB\(/gi)?.length, 1);
+  assert.doesNotMatch(step, /=IFCROOF\(/i);
+  assert.ok(dxfExportScope(migrated).warnings.some(w => w.includes("authored CAD objects replace")));
+  assert.equal(buildIfcStep(defaultDesign()).match(/=IFCWALL\(/gi)?.length, 4);
+});

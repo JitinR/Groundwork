@@ -7,10 +7,17 @@ export const versionPrefix = drawingKey + ".version.";
 type Store = Pick<Storage, "getItem" | "setItem" | "key" | "length">;
 export type LocalVersion = { name: string; createdAt: number; design: Design };
 
+// Stored guest drawings always started with the measured CAD room. Earlier
+// versions lacked the flag and would also export a second nominal envelope.
+function upgradeGuest(design: Design) {
+  if (design.cad && design.cad.authoredRoomShell === undefined) design.cad.authoredRoomShell = true;
+  return design;
+}
+
 export function readDrawing(raw: string): Design {
   const design: Design = JSON.parse(raw);
   validateDocument(design);
-  return design;
+  return upgradeGuest(design);
 }
 
 export function openDrawing(storage: () => Store) {
@@ -60,7 +67,7 @@ export function listVersions(storage: Store) {
       const item: LocalVersion = JSON.parse(storage.getItem(key) ?? "null");
       if (typeof item.name !== "string" || !Number.isSafeInteger(item.createdAt)) throw new Error();
       validateDocument(item.design);
-      versions.push({ ...item, key });
+      versions.push({ ...item, key, design: upgradeGuest(item.design) });
     } catch { skipped++; }
   }
   return { versions: versions.sort((a, b) => b.createdAt - a.createdAt), skipped };

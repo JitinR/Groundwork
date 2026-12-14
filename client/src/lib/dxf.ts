@@ -109,9 +109,9 @@ function planDxf(design: Design, { levelId }: DxfExportOptions = {}) {
   }
   const roomDesign = !design.community && !design.infra;
   const isDefaultRoom = design.room.widthMm === DEFAULT_ROOM.widthMm && design.room.depthMm === DEFAULT_ROOM.depthMm;
-  const roomEnvelope = roomDesign && !selected && (!drafts.length || !isDefaultRoom);
+  const roomEnvelope = roomDesign && !selected && !design.cad?.authoredRoomShell && (!drafts.length || !isDefaultRoom);
   if (roomDesign && !selected && !roomEnvelope) {
-    warnings.push("The default legacy room outline and its dimensions are omitted. Legacy furniture and curtains remain on their own layers.");
+    warnings.push(design.cad?.authoredRoomShell ? "The authored CAD objects replace the nominal room envelope." : "The default legacy room outline and its dimensions are omitted. Legacy furniture and curtains remain on their own layers.");
   } else if (roomEnvelope && drafts.length) {
     warnings.push("The separately measured legacy room envelope and its dimensions use reference layers.");
   }
@@ -397,4 +397,3 @@ export function buildDxf(design: Design, options?: DxfExportOptions): string {
   out("0", "ENDSEC", "0", "EOF");
   return lines.join("\r\n") + "\r\n";
 }
-
