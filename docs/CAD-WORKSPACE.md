@@ -148,3 +148,24 @@ client` runs geometry, topology, coordination and exchange regression tests.
 See [verification evidence](CAD-VERIFICATION.md) for the tested workflows and limits.
 Production release uses the existing exact-commit CI release gate and Vercel setup.
 No paid services or new environment secrets are required for these CAD features.
+
+## Comparing options before sign-in
+
+On /design, Save locally updates one working drawing on this browser profile.
+Versions → Keep version saves a separate named copy without replacing it.
+Opening a version keeps any dirty draft first. Saving after a restore is explicit.
+If another tab has saved, keep the current edits as a version, reload, then
+compare or open that version. Web Locks serialize writes when available.
+On older browsers, simultaneous saves can race. Browser data is device-local,
+visible to other users of the profile and subject to quota and site-data deletion.
+
+Compare ZIP pairs the named option A with the current option B. Each has a
+review PDF, all-level DXF and coordination IFC. Read comparison.txt and verify
+the SHA-256 values in manifest.json before delivery. Counts compare authored
+CAD objects by ID. Schedules, external references and other non-object changes
+require separate review. The local package carries no formal approval.
+
+To move a working drawing into an account, save locally, sign in and use
+My projects → New project → Use browser drawing. Check the destination account.
+This creates a new encrypted interior project at revision 1. It leaves the
+browser copy and named versions in place. The normal project quota applies.

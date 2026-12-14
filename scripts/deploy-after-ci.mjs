@@ -4,7 +4,7 @@ import { latestGate, releaseReadiness, requestReleaseJson, requestReleaseEvidenc
 
 export const DEPLOYMENT_REPOSITORY = 'JitinR/Groundwork';
 export const DEPLOYMENT_REPOSITORY_ID = '1373227538';
-export const DEPLOYMENT_PROJECT = 'prj_1blxFgztH32acCvngFaCVr4MqdGJ';
+export const DEPLOYMENT_PROJECT = 'prj_2hXZ1s2iu80XzofxBSqeYYq2zfcd';
 export const PREVIEW_CI_WAIT_MS = 30 * 60_000;
 export const PREVIEW_CI_POLL_MS = 2 * 60_000;
 export const PREVIEW_CI_MAX_POLLS = 16;
@@ -17,6 +17,7 @@ const deliveryMessages = Object.freeze({
   HOOK_CONFIGURATION_INVALID: 'The project-scoped deploy hook configuration is invalid.',
   HOOK_ACK_UNCONFIRMED: 'Deploy hook acknowledgement was not confirmed. Inspect Vercel before retrying. The POST is never retried automatically.',
   PREVIEW_CI_BLOCKED: 'Preview CI is unavailable, pending beyond its deadline, stale or rejected. The build remains blocked.',
+  LIVE_UNCONFIRMED: 'The public domain did not serve the verified commit and a healthy API before the deadline.',
   DELIVERY_UNEXPECTED: 'Delivery did not complete. Inspect the verified target before taking further action.',
 });
 const preDeliveryRefusals = new Set(['RELEASE_CONFIGURATION_INVALID', 'EVIDENCE_UNAVAILABLE', 'EVIDENCE_REJECTED', 'HOOK_CONFIGURATION_INVALID']);
@@ -127,12 +128,12 @@ export function vercelBuildTarget(env) {
   return validateRelease({ repository: DEPLOYMENT_REPOSITORY, commit: env.VERCEL_GIT_COMMIT_SHA || env.GROUNDWORK_RELEASE_COMMIT, branch });
 }
 /** Vercel executes this before dependency installation and again before building.
- * Only the install phase waits for preview CI. Production requires main.
+ * Only the install phase waits for Git CI. Production requires main.
  * Public GitHub evidence needs no persistent Vercel-side GitHub credential. */
 export async function guardVercelBuild(env = process.env, request = fetch, { waitForCi = true, ...waitOptions } = {}) {
   let target;
   try { target = vercelBuildTarget(env); } catch { throw new DeploymentDeliveryError('RELEASE_CONFIGURATION_INVALID', 'build'); }
-  if (env.VERCEL_ENV === 'preview' && waitForCi) await waitForPreviewCi(target, request, waitOptions);
+  if (waitForCi) await waitForPreviewCi(target, request, waitOptions);
   const evidence = await verifiedRelease({ GITHUB_REPOSITORY: target.repository, RELEASE_COMMIT: target.commit, RELEASE_BRANCH: target.branch }, request, waitOptions.evidenceOptions, 'build');
   return { ...evidence, environment: env.VERCEL_ENV, buildPermitted: true };
 }
@@ -156,19 +157,42 @@ export async function deployAfterCi(env = process.env, request = fetch, { checkO
   return { ...evidence, hookTriggered: true, deploymentJobId: result.job.id, deploymentState: result.job.state };
 }
 
+// The Git integration starts the build. Actions independently checks the public
+// alias after CI. Never send GitHub credentials to the application origin.
+export async function verifyLiveRelease(env = process.env, request = fetch, {
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), attempts = 36,
+} = {}) {
+  const evidence = await deployAfterCi(env, request, { checkOnly: true });
+  const origin = 'https://groundwork-phi-two.vercel.app';
+  const readPublic = path => requestReleaseJson(request, origin + path, { headers: { 'cache-control': 'no-cache' } }, 8192, 6000);
+  for (let i = 0; i < attempts; i++) {
+    let live = false;
+    try {
+      const release = await readPublic('/release.json?expected=' + evidence.commit);
+      live = release?.commit === evidence.commit && (await readPublic('/api/health'))?.ok === true;
+    } catch { /* The previous deployment may not have a release marker. */ }
+    if (live) {
+      const current = await deployAfterCi(env, request, { checkOnly: true });
+      return { ...current, publicAliasVerified: true };
+    }
+    if (i + 1 < attempts) await sleep(15000);
+  }
+  throw new DeploymentDeliveryError('LIVE_UNCONFIRMED');
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2);
   let action;
-  if (args.length === 0) action = deployAfterCi;
+  if (args.length === 0 || (args.length === 1 && args[0] === '--verify-live')) action = verifyLiveRelease;
   if (args.length === 1 && args[0] === '--check') action = env => deployAfterCi(env, fetch, { checkOnly: true });
   if (args.length === 1 && args[0] === '--install-guard') {
     action = env => guardVercelBuild(env, fetch, {
-      onProgress: ({ status }) => console.log(`Preview CI ${status}; waiting for the exact commit before installing dependencies (up to 30 minutes).`),
+      onProgress: ({ status }) => console.log(`Git CI ${status}; waiting for the exact commit before installing dependencies (up to 30 minutes).`),
     });
   }
   if (args.length === 1 && args[0] === '--build-guard') {
     action = env => guardVercelBuild(env, fetch, { waitForCi: false });
   }
-  if (!action) { console.error('Use --install-guard, --build-guard, --check, or no arguments for the authorized CI hook trigger.'); process.exitCode = 1; }
+  if (!action) { console.error('Use --install-guard, --build-guard, --check, or --verify-live.'); process.exitCode = 1; }
   else action().then(result => console.log(JSON.stringify(result))).catch(error => { console.error(deploymentFailureDiagnostic(error)); process.exitCode = 1; });
 }

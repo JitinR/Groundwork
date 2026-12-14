@@ -1,4 +1,4 @@
-name: Deploy production after CI
+name: Verify production after CI
 
 on:
   workflow_run:
@@ -23,7 +23,7 @@ jobs:
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.id == 1373227538
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     environment: production
     steps:
       - name: Check out the verified commit
@@ -37,13 +37,12 @@ jobs:
         with:
           node-version: '22'
 
-      # No package installation or dependency lifecycle code receives the hook.
-      - name: Verify the current main commit and trigger its Vercel build
-        run: node scripts/deploy-after-ci.mjs
+      # The Vercel Git integration builds the commit after the install guard passes.
+      - name: Verify the current main commit on the public alias
+        run: node scripts/deploy-after-ci.mjs --verify-live
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha }}
           RELEASE_BRANCH: main
           RELEASE_RUN_ID: ${{ github.event.workflow_run.id }}
           RELEASE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}

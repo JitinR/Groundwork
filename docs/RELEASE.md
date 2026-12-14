@@ -91,46 +91,21 @@ script requires `GITHUB_REPOSITORY=owner/repository`, `RELEASE_COMMIT`, optional
 private repository. It prints a reviewable evidence summary and never deploys.
 A later failing/in-progress rerun invalidates earlier success.
 
-The checked-in `vercel.json` disables normal Git auto-deployment of `main` while
-leaving unspecified preview branches enabled:
+Vercel Git builds start automatically for main and preview branches. The install
+guard waits for the exact push CI run, including its backup drill, before npm
+can run. The build guard independently checks current branch, commit, latest
+run and required jobs immediately before building. Production requires main.
+The checks use public GitHub metadata. A superseded or unsuccessful commit
+cannot pass these checks.
 
-```json
-{ "git": { "deploymentEnabled": { "main": false } } }
-```
+The production verification workflow starts after successful main CI. It checks
+the CI run and attempt, waits for the public HTTPS domain to return the matching
+release.json and healthy API, then rechecks GitHub. It uses no Vercel token
+or deploy hook. The release marker contains just the public Git commit.
+A timeout is a failed verification. Check the production alias and build logs
+before starting any manual recovery.
 
-`.github/workflows/deploy-production.yml` responds only to a successful push-CI
-run for this repository's `main` branch. It checks out that run's SHA, rechecks
-the current branch and newest CI attempt, then calls the single project-scoped
-`VERCEL_DEPLOY_HOOK` stored privately in the `production` environment. No npm
-installation or dependency lifecycle code receives that hook. A failed or
-ambiguous hook acknowledgment is not retried automatically; inspect Vercel first.
-
-Read-only GitHub evidence requests permit at most two attempts, with a 250 ms
-backoff and a 15-second limit per attempt. The retry helper rejects non-GET
-methods, request bodies and non-GitHub destinations. Preview reads also respect
-their existing wait deadline. The hook POST is made exactly once, with up to
-60 seconds to acknowledge it; a pending acknowledgement is not a READY release.
-Fixed diagnostic codes distinguish unavailable/rejected evidence, invalid
-configuration and `HOOK_ACK_UNCONFIRMED` without printing provider bodies,
-request URLs, credentials or underlying exception messages. If acknowledgement
-is unconfirmed, inspect deployments for the exact SHA before deciding on further
-delivery; never automatically rerun the hook to resolve that uncertainty.
-
-Vercel's install command runs `scripts/deploy-after-ci.mjs --install-guard`
-before `npm ci`. The build command then runs `--build-guard` before compiling.
-Both phases verify matching repository, branch and commit metadata against
-current successful CI evidence. Production requires `main`. These checks catch
-an untested branch head if the deploy hook races a later push. CLI deployments
-must supply matching Git metadata or the explicit
-`GROUNDWORK_RELEASE_COMMIT`/`GROUNDWORK_RELEASE_BRANCH` values. The current public
-repository requires no persistent GitHub credential in Vercel for these reads.
-
-An admitted preview can wait in the install guard while GitHub Actions is queued
-or running. It polls the matching push-CI workflow every two minutes for up to
-30 minutes. It then rechecks the exact branch head, newest CI attempt and all
-three required jobs before installing dependencies. The build-stage check
-refuses stale evidence immediately. Failed, cancelled, foreign or malformed
-evidence remains blocked. Production keeps the existing post-CI deploy hook.
+The install guard polls at two-minute intervals for up to 30 minutes.
 The bounded wait fits within Vercel's
 [45-minute build limit](https://vercel.com/docs/deployments/troubleshoot-a-build).
 

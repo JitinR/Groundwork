@@ -4,7 +4,7 @@
   "buildCommand": "node scripts/deploy-after-ci.mjs --build-guard && npm run build",
   "git": {
     "deploymentEnabled": {
-      "main": false
+      "main": true
     }
   },
   "crons": [
@@ -47,6 +47,11 @@
       "headers": {
         "Cache-Control": "private, no-store"
       },
+      "continue": true
+    },
+    {
+      "src": "^/release\\.json$",
+      "headers": { "Cache-Control": "no-store" },
       "continue": true
     },
     {

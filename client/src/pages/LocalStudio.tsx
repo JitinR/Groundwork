@@ -1,39 +1,47 @@
 import { useEffect, useRef, useState } from "react";
 import { CadWorkspace } from "../components/CadWorkspace";
 import { useToast } from "../components/Toast";
-import { cadLevels, executeCadCommand, validateDocument } from "../lib/cadModel";
-import { measuredRoomPlanCommand } from "../lib/cadWorkspaceContext";
-import { defaultDesign, type Design } from "../types";
+import { Button, Input, Modal } from "../components/ui";
+import { compareDrawing, drawingKey, keepVersion, listVersions, openDrawing, saveDrawing, versionPrefix } from "../lib/localDrawing";
+import { cadObjects } from "../lib/cadModel";
+import type { Design } from "../types";
 import "../components/workspace.css";
 
-// This draft is opt-in and independent of the signed-in project cache and sync queue.
-const storageKey = "groundwork.local-studio.v1";
-
-function openLocalDesign() {
-  let problem = "";
-  try {
-    const stored = localStorage.getItem(storageKey);
-    if (stored !== null) {
-      const design: Design = JSON.parse(stored);
-      validateDocument(design);
-      return { design, stored, problem };
-    }
-  } catch {
-    problem = "The saved drawing could not be opened. Export your edits using Model JSON.";
-  }
-  const empty = defaultDesign();
-  const level = cadLevels(empty)[0];
-  const design = executeCadCommand(empty, measuredRoomPlanCommand(empty, level.id, level.elevation));
-  return { design, stored: null, problem };
-}
+const browserStore = () => window.localStorage;
 
 export default function LocalStudio() {
-  const [initial] = useState(openLocalDesign);
+  const [initial] = useState(() => openDrawing(browserStore));
   const [design, setDesign] = useState(initial.design);
   const [saved, setSaved] = useState(initial.stored !== null);
   const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  const [open, setOpen] = useState(false);
+  const [packaging, setPackaging] = useState(false);
+  const [name, setName] = useState("");
+  const [problem, setProblem] = useState(initial.problem);
+  const [library, setLibrary] = useState<ReturnType<typeof listVersions>>({ versions: [], skipped: 0 });
   const previous = useRef(initial.stored);
+  const current = useRef(design);
+  const busy = useRef(false);
   const toast = useToast();
+
+  function refresh() {
+    try { setLibrary(listVersions(browserStore())); }
+    catch { setProblem("Browser storage is unavailable. Export the drawing before leaving."); }
+  }
+  useEffect(() => {
+    function storageChanged(event: StorageEvent) {
+      if (event.key === drawingKey || event.key === null) {
+        setChanged(true);
+        setSaved(false);
+      }
+      if (open && (!event.key || event.key.startsWith(versionPrefix))) refresh();
+    }
+    window.addEventListener("storage", storageChanged);
+    return () => window.removeEventListener("storage", storageChanged);
+  }, [open]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -46,43 +54,122 @@ export default function LocalStudio() {
   }, [dirty]);
 
   function edit(next: Design) {
+    current.current = next;
     setDesign(next);
     setDirty(true);
     setSaved(false);
   }
 
-  function save() {
+  async function save() {
+    if (busy.current) return;
+    busy.current = true;
+    setSaving(true);
     try {
-      if (localStorage.getItem(storageKey) !== previous.current) {
-        toast.push({ title: "The browser copy changed", description: "Download Model JSON to keep these edits before reloading.", tone: "error" });
+      const snapshot = current.current;
+      const serialized = await saveDrawing(browserStore(), snapshot, previous.current, navigator.locks);
+      if (serialized === null) {
+        setChanged(true);
+        setSaved(false);
+        refresh();
+        setOpen(true);
         return;
       }
-      const serialized = JSON.stringify(design);
-      localStorage.setItem(storageKey, serialized);
       previous.current = serialized;
-      setSaved(true);
-      setDirty(false);
-      toast.push({ title: "Saved in this browser", description: "Reopen this page in the same browser to continue.", tone: "success" });
+      setProblem("");
+      setChanged(false);
+      if (current.current === snapshot) {
+        setSaved(true);
+        setDirty(false);
+        toast.push({ title: "Saved in this browser", description: "To copy this drawing to your account, choose My projects → New project → Use browser drawing.", tone: "success" });
+      }
     } catch {
-      toast.push({ title: "Browser storage unavailable", description: "Download Model JSON to keep a copy of the drawing.", tone: "error" });
-    }
+      setProblem("Save failed. Export your drawing or free browser storage before leaving.");
+    } finally { busy.current = false; setSaving(false); }
   }
 
+  function capture(label: string) {
+    try {
+      keepVersion(browserStore(), current.current, label);
+      refresh();
+      setName("");
+      setProblem("");
+      return true;
+    } catch {
+      setProblem("Could not keep a version. Free some storage or download the drawing first.");
+      return false;
+    }
+  }
+  async function compare(item: typeof library.versions[number]) {
+    const snapshot = design;
+    setPackaging(true);
+    try {
+      const [{ optionPackage }, { downloadBlob, zipFiles }] = await Promise.all([import("../lib/optionPackage"), import("../lib/download")]);
+      const archive = await zipFiles(await optionPackage(item, snapshot));
+      downloadBlob("groundwork-options.zip", archive);
+    } catch (error) {
+      toast.push({ title: "Could not package the comparison", description: error instanceof Error ? error.message : "Check the drawing exports.", tone: "error" });
+    } finally { setPackaging(false); }
+  }
+
+  function restore(next: Design) {
+    if (busy.current || changed) return;
+    if (dirty && !capture("Before restore")) return;
+    edit(next);
+    setGeneration(n => n + 1);
+    setOpen(false);
+    toast.push({ title: "Version opened as a draft", description: "Save locally to replace the working drawing.", tone: "info" });
+  }
+
+  const notice = changed ? "Another tab changed the working drawing. Save your work as a named version, then reload this tab to compare." : "";
   return <main className="local-studio">
-    {initial.problem && <p role="alert">{initial.problem}</p>}
+    {!open && (notice || problem) && <p role="alert">{notice} {problem}</p>}
     <CadWorkspace
+      key={generation}
       design={design}
       onChange={edit}
       projectName="Local drawing"
       readOnly={false}
-      saving={false}
+      saving={saving}
       saved={saved}
       remoteRevision={null}
       onSave={save}
       projectControls={<>
+        <button className="cad-button" onClick={() => { refresh(); setOpen(true); }}>Versions</button>
         <a className="cad-button" href="/">Home</a>
         <a className="cad-button" href="/dashboard">My projects</a>
       </>}
     />
+    <Modal open={open} onClose={() => { if (!packaging) setOpen(false); }} title="Drawing versions">
+      <div className="space-y-4 text-sm">
+        <p>Keep options in this browser. Anyone using this browser profile can open them. Clearing site data removes them.</p>
+        {(notice || problem) && <p role="alert">{notice} {problem}</p>}
+        <form className="flex items-end gap-2 flex-wrap" onSubmit={event => {
+          event.preventDefault();
+          if (capture(name)) toast.push({ title: "Version saved in this browser", tone: "success" });
+        }}>
+          <Input label="Version name" value={name} placeholder="Option A" maxLength={60} required onChange={e => setName(e.target.value)} />
+          <Button type="submit" disabled={!name.trim()}>Keep version</Button>
+        </form>
+        <p>Compare a version (A) with the working drawing (B). Each ZIP contains both PDFs, DXFs and IFCs, object changes, quantities and checksums. Opening a version keeps unsaved edits in a separate copy.</p>
+        {library.skipped > 0 && <p role="alert">{library.skipped} unreadable copies left untouched.</p>}
+        {open && library.versions.map(item => {
+          const diff = compareDrawing(item.design, design);
+          return <div className="space-y-2 border-t pt-3" key={item.key}>
+            <strong className="break-words">{item.name}</strong>
+            <p>{new Date(item.createdAt).toLocaleString()} · {cadObjects(item.design).length} objects</p>
+            <p>Since this version · {diff.added} added · {diff.changed} edited · {diff.removed} removed</p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" disabled={packaging} onClick={() => void compare(item)}>Compare ZIP</Button>
+              <Button size="sm" disabled={saving || changed || packaging} onClick={() => restore(item.design)}>Open as draft</Button>
+              <Button size="sm" variant="ghost" disabled={packaging} onClick={() => {
+                if (!window.confirm("Remove this saved version from this browser? This cannot be undone.")) return;
+                try { browserStore().removeItem(item.key); refresh(); }
+                catch { setProblem("Could not remove the version."); }
+              }}>Remove version</Button>
+            </div>
+          </div>;
+        })}
+      </div>
+    </Modal>
   </main>;
 }

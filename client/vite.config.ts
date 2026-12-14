@@ -22,6 +22,12 @@ function studioEntries(): Plugin {
   };
   return {
     name: "groundwork-studio-entries",
+    generateBundle() {
+      const commit = process.env.VERCEL_GIT_COMMIT_SHA || process.env.GROUNDWORK_RELEASE_COMMIT;
+      if (commit && /^[a-f0-9]{40}$/.test(commit)) {
+        this.emitFile({ type: "asset", fileName: "release.json", source: JSON.stringify({ commit }) });
+      }
+    },
     configureServer(server) { server.middlewares.use(rewrite); },
     configurePreviewServer(server) { server.middlewares.use(rewrite); },
   };
