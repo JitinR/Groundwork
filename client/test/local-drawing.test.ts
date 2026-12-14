@@ -118,3 +118,16 @@ test("measured rooms and older guest saves exchange only the authored shell", as
   assert.ok(dxfExportScope(migrated).warnings.some(w => w.includes("authored CAD objects replace")));
   assert.equal(buildIfcStep(defaultDesign()).match(/=IFCWALL\(/gi)?.length, 4);
 });
+
+test("implicit Ground keeps the measured floor flush with the wall bases in BIM and IFC", async () => {
+  const { buildBimExchange, buildIfcStep, inspectGroundworkIfcSources } = await import("../src/lib/bim");
+  const { design } = openDrawing(() => fixture());
+  assert.equal(design.cad?.levels?.length ?? 0, 0);
+  for (const entities of [JSON.parse(buildBimExchange(design)).entities, inspectGroundworkIfcSources(buildIfcStep(design)).entities]) {
+    const slab = entities.find((e: { type: string }) => e.type === "DRAFT_SLAB").geometry;
+    assert.equal(slab.yM, -0.15);
+    const walls = entities.filter((e: { type: string }) => e.type === "DRAFT_WALL");
+    assert.equal(walls.length, 5);
+    for (const wall of walls) assert.equal(slab.yM + slab.heightM, wall.geometry.yM);
+  }
+});
