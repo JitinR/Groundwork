@@ -45,3 +45,17 @@ test("authored device mounting rotation changes its mesh orientation without mov
   assert.ok(Math.abs(mesh.rotation.y-37*Math.PI/180)<1e-10);
   assert.deepEqual(mesh.position.toArray(),[3,1.5,-2]);disposeCadObject(root);
 });
+
+import { dimension, placeDimensions } from "../src/lib/cadDimensions";
+
+test("the same physical width formats identically and crowded dimensions stay separate", () => {
+  assert.deepEqual([dimension(3.76,"m"),dimension(3.76,"mm"),dimension(3.76,"ft")],["3.76","3760","12.336"]);
+  for (const width of [160,195,320,390,760,768,899,900,1280]) {
+    const boxes = placeDimensions([76,78,84].map(w=>({x:width-2,y:10,w,h:20})),width,138);
+    for (const a of boxes) {
+      assert.ok(a.x-a.w/2 >= 0 && a.x+a.w/2 <= width && a.y>=10 && a.y<=128);
+      for (const b of boxes) if(a!==b) assert.ok(
+        Math.abs(a.x-b.x)>=(a.w+b.w)/2 || Math.abs(a.y-b.y)>=(a.h+b.h)/2);
+    }
+  }
+});
