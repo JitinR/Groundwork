@@ -53,12 +53,22 @@ jobs:
           export GROUNDWORK_PLAYWRIGHT_MODULE="$RUNNER_TEMP/measurement/node_modules/playwright/index.mjs"
           node scripts/measurement-browser-check.mjs
 
+      - name: Verify the edited dimension survives transfer to a second profile
+        env:
+          GROUNDWORK_REVIEW_ENGINE: chromium
+          GROUNDWORK_REVIEW_EVIDENCE: artifacts/measurement-transfer.json
+        run: |
+          export GROUNDWORK_PLAYWRIGHT_MODULE="$RUNNER_TEMP/measurement/node_modules/playwright/index.mjs"
+          node scripts/room-workflow-check.mjs > "$RUNNER_TEMP/synthetic-transfer.log"
+
       - name: Keep commit-specific measurement evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: measurements-${{ github.sha }}-${{ github.run_attempt }}
-          path: artifacts/measurements.json
+          path: |
+            artifacts/measurements.json
+            artifacts/measurement-transfer.json
           retention-days: 30
           if-no-files-found: error
 
