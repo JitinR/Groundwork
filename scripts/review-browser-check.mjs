@@ -118,9 +118,23 @@ async function publishDrawingIssue(editor) {
   const pending = editor.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/share-links'));
   await editor.getByRole('button', { name: 'Publish drawing issue' }).click();
   const response = await pending;
-  const issue = await response.json();
-  assert.equal(response.status(), 201, issue.error);
-  return issue;
+  assert.equal(response.status(), 201);
+  // Read the link the owner actually received. Chromium may discard a POST
+  // body before the test runner reads it, even after a successful publish.
+  const link = editor.locator('a[href*="/share/"]');
+  await link.waitFor({ state: 'visible' });
+  const url = new URL(await link.getAttribute('href'), baseURL);
+  assert.equal(url.origin, baseURL);
+  assert.match(url.pathname, /^\/share\/[\w-]+$/);
+  const token = url.pathname.split('/').at(-1);
+  const request = editor.context().request;
+  const snapshot = await api(request, 'GET', `/api/share/${token}`, 200);
+  const history = await api(request, 'GET', response.url(), 200);
+  const matches = history.links.filter(item => item.active && item.pinnedRevision === snapshot.pinnedRevision
+    && item.issue?.manifestSha256 === snapshot.issue.manifestSha256);
+  assert.equal(matches.length, 1);
+  assert.deepEqual(matches[0].issue, snapshot.issue);
+  return { ...matches[0], url: url.href, token };
 }
 
 async function runReview(browser, browserName, round, ownerIdentity, reviewerIdentity) {
@@ -173,10 +187,12 @@ async function runReview(browser, browserName, round, ownerIdentity, reviewerIde
     await recipient.getByRole('button', { name: 'Record decision' }).click();
     const approval = await decisionResponse;
     assert.equal(approval.status(), 201);
-    assert.equal((await approval.json()).decision.manifestSha256, published.issue.manifestSha256);
     await recipient.getByText(/Recorded by .* for the issued files/).waitFor();
 
     const share = `/api/share/${published.token}`;
+    const { decision } = await api(reviewer.request, 'GET', `${share}/decision`, 200);
+    assert.equal(decision.decision, 'approved');
+    assert.equal(decision.manifestSha256, published.issue.manifestSha256);
     const checkFiles = async () => {
       await Promise.all([
         ...published.issue.artifacts.map(file => confirmArtifact(reviewer.request, `${share}/artifacts/${file.kind}`, file.sha256)),
