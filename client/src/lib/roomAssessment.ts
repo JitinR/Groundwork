@@ -1,0 +1,135 @@
+import { defaultDesign, type Design, type FurnitureItem } from "../types";
+import { cadLevels, cadObjects, executeCadCommand } from "./cadModel";
+import { measuredRoomPlanCommand } from "./cadWorkspaceContext";
+import { resolveDraft } from "./parametric";
+import { catalogEntry } from "./catalog";
+
+export type RoomSize = { width: number; depth: number; thickness: number; height: number; inside: boolean };
+export function roomSizes(s: RoomSize) {
+  if (![s.width,s.depth,s.height,s.thickness].every(Number.isFinite) || s.width < 2000 || s.depth < 2000 ||
+      s.width > 30000 || s.depth > 30000 || s.height < 2200 || s.height > 6000 || s.thickness < 60 || s.thickness > 400)
+    throw new Error("Use 2–30 m sides, 2.2–6 m height and 60–400 mm walls.");
+  const border = s.thickness * 2;
+  const widthMm = s.width + (s.inside ? border : 0);
+  const depthMm = s.depth + (s.inside ? border : 0);
+  if (widthMm>30000 || depthMm>30000 || ![widthMm,depthMm,s.height,s.thickness].every(Number.isInteger)) throw Error("Use whole millimetres with outside dimensions up to 30 m.");
+  return { widthMm, depthMm, clearWidth: widthMm-border, clearDepth: depthMm-border };
+}
+
+export function makeRoom(s: RoomSize, split: 0 | 0.5 | 0.6, openings: boolean) {
+  const { widthMm, depthMm } = roomSizes(s);
+  const base = defaultDesign();
+  Object.assign(base.room, { widthMm, depthMm, wallHeightMm: s.height });
+  const level = cadLevels(base)[0];
+  const result = executeCadCommand(base, measuredRoomPlanCommand(base, level.id, level.elevation, {
+    thicknessM: s.thickness/1000, split, openings,
+  }));
+  if (openings && cadObjects(result).flatMap(o => o.openings ?? []).length !== (split ? 3 : 2))
+    throw new Error("The requested openings need more space. Increase the room size or add openings manually.");
+  // Replacements must not inherit analyses from the prior project.
+  result.cad!.analyses = [];
+  result.cad!.roomIntent = {basis:s.inside?"clear":"outside",widthMm:s.width,depthMm:s.depth,thicknessMm:s.thickness,
+    wallIds:cadObjects(result).filter(o=>o.kind==="wall").slice(0,4).map(o=>o.id)};
+  return result;
+}
+
+// Ground-level plan footprints use millimetres with +Z down the page.
+// A positive Three.js Y rotation sends the X axis towards negative Z.
+export type Footprint = { x:number; z:number; w:number; d:number; rotationDeg:number };
+export function walls(design: Design) {
+  const levels = cadLevels(design);
+  return cadObjects(design).filter(o => o.kind === "wall").flatMap(object => {
+    const r = resolveDraft(object, levels);
+    if (Math.abs(r.elevation) > .0001) return [];
+    return [{ object, x: object.x*1000, z: object.z*1000, w:r.width*1000, d:r.depth*1000, rotationDeg:object.rotationDeg }];
+  });
+}
+
+export function furnitureBox(item: FurnitureItem) {
+  const entry = catalogEntry(item.type);
+  return { ...item, w:(entry?.w ?? 0)*item.scale, d:(entry?.d ?? 0)*item.scale };
+}
+
+function axes(b: Footprint) {
+  const a = b.rotationDeg * Math.PI/180;
+  return [{ x:Math.cos(a), z:-Math.sin(a) }, { x:Math.sin(a), z:Math.cos(a) }];
+}
+type Vector = { x:number; z:number };
+const dot = (a:Vector,b:Vector) => a.x*b.x + a.z*b.z;
+function halfSpan(b:Footprint, axis:Vector) {
+  const [along,across] = axes(b);
+  return (Math.abs(dot(along,axis))*b.w + Math.abs(dot(across,axis))*b.d)/2;
+}
+function intersects(a:Footprint,b:Footprint) {
+  return [...axes(a),...axes(b)].every(axis =>
+    Math.abs(dot(a,axis)-dot(b,axis)) < halfSpan(a,axis)+halfSpan(b,axis)-.001);
+}
+
+// A conservative route screen for the generated, single-level rectangular room.
+// Every sample represents a 600 mm square. Door clearances reserve both swing directions.
+export function assessRoom(d:Design) {
+  const intent=d.cad?.roomIntent;
+  const all=walls(d);
+  const excluded=(reason:string)=>({supported:false,reason,clearWidth:0,clearDepth:0,issues:[] as string[]});
+  if(!intent || !Array.isArray(intent.wallIds) || new Set(intent.wallIds).size!==4 || intent.wallIds.length!==4)
+    return excluded("Original measurement basis unknown. Review the perimeter manually.");
+  if(all.length!==cadObjects(d).filter(o=>o.kind==="wall").length || cadLevels(d).length!==1 ||
+     cadObjects(d).some(o=>!["wall","slab"].includes(o.kind) || o.points?.length) || all.length>32 || d.furniture.length>100)
+    return excluded("Additional levels, nonrectangular geometry or complex obstacles require manual review.");
+  const [n,s,e,w]=intent.wallIds.map(id=>all.find(a=>a.object.id===id));
+  if(!n||!s||!e||!w||n.rotationDeg!==0||s.rotationDeg!==0||e.rotationDeg!==90||w.rotationDeg!==90)
+    return excluded("A perimeter wall was removed or rotated. Recheck the boundary.");
+  const left=w.x+w.d/2,right=e.x-e.d/2,top=n.z+n.d/2,bottom=s.z-s.d/2;
+  const clearWidth=right-left,clearDepth=bottom-top;
+  const near=(a:number,b:number)=>Math.abs(a-b)<.01;
+  if(!(clearDepth>0 && clearWidth>0 && clearDepth<=30000 && clearWidth<=30000) ||
+    ![n,s].every(p=>near(p.x-p.w/2,left-w.d)&&near(p.x+p.w/2,right+e.d))||
+    ![e,w].every(p=>near(p.z-p.w/2,top)&&near(p.z+p.w/2,bottom)))
+    return excluded("Current wall ends do not form the recorded rectangle.");
+  const issues:string[]=[];
+  const obstacles=d.furniture.filter(f=>f.type!=="rug").map(furnitureBox);
+  if(obstacles.some(o=>!o.w||!o.d))return excluded("Unknown furniture dimensions.");
+  if(all.some(a=>a.object.visible===false)) issues.push("Hidden walls are included.");
+  for(const box of obstacles){
+    const dx=halfSpan(box,{x:1,z:0}),dz=halfSpan(box,{x:0,z:1});
+    if(box.x-dx<left || box.x+dx>right || box.z-dz<top || box.z+dz>bottom) issues.push(box.name+" crosses the clear perimeter.");
+  }
+  const barriers:Footprint[]=[...obstacles];
+  const targets:Vector[]=[];
+  for(const wall of all){
+    const [u,v]=axes(wall);
+    let start=-wall.w/2;
+    const segment=(end:number)=>{
+      if(end>start) barriers.push({...wall,w:end-start,x:wall.x+u.x*(start+end)/2,z:wall.z+u.z*(start+end)/2});
+    };
+    for(const door of [...wall.object.openings??[]].filter(a=>a.kind==="door").sort((a,b)=>a.offsetM-b.offsetM)){
+      if(door.sillM!==0) return excluded("Raised thresholds require level review.");
+      const off=door.offsetM*1000,width=door.widthM*1000;
+      segment(off-width/2);start=off+width/2;
+      const x=wall.x+u.x*off,z=wall.z+u.z*off;
+      const zone={...wall,x,z,w:width,d:wall.d+2*Math.max(width,900)};
+      if(obstacles.some(item=>intersects(item,zone))) issues.push("Door approach or possible swing obstructed at "+wall.object.label);
+      for(const side of [-1,1]){
+        const step=(wall.d/2+400)*side;
+        const target={x:x+v.x*step,z:z+v.z*step};
+        if(!intent.wallIds.includes(wall.object.id) || (target.x>left && target.x<right && target.z>top && target.z<bottom)) targets.push(target);
+      }
+    }
+    segment(wall.w/2);
+  }
+  if(targets.length<2) issues.push("Insufficient door approaches for a connected route check.");
+  else {
+    const grid=(p:Vector)=>[Math.round((p.x-left)/100),Math.round((p.z-top)/100)];
+    const queue=[grid(targets[0])],visited=new Set<number>(),reachable=new Set<number>();
+    for(let i=0;i<queue.length;i++){
+      const [a,b]=queue[i],key=a*1000+b;
+      if(a<3||b<3||a*100>clearWidth-300||b*100>clearDepth-300||visited.has(key))continue;
+      visited.add(key);
+      const point={x:left+a*100,z:top+b*100,w:600,d:600,rotationDeg:0};
+      if(barriers.some(o=>intersects(o,point)))continue;
+      reachable.add(key);queue.push([a+1,b],[a-1,b],[a,b+1],[a,b-1]);
+    }
+    if(targets.some(t=>{const [a,b]=grid(t);return !reachable.has(a*1000+b);})) issues.push("No continuous sampled route between door approaches.");
+  }
+  return {supported:true,reason:"",clearWidth,clearDepth,issues};
+}

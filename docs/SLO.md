@@ -90,3 +90,21 @@ installed alert engine. The initial workflow implements the repeated-probe rule.
 When the rolling budget is exhausted, pause feature releases and prioritize
 recovery, data protection and reliability fixes. Resume ordinary releases after
 owner review of the cause, mitigation, remaining budget and follow-up work.
+
+## Reporting the independent monitor
+
+Use one scheduler per private state directory. Each independent probe stores only
+its first result in the UTC quarter-hour in which it began. The directory retains
+32 rotating daily files per origin with owner-only permissions. A second run in
+the same slot cannot turn a failure into a success. Keep scheduler and source
+changes in the operations log. Never combine the Actions series with this series.
+
+Run `node scripts/operational-health.mjs --report` daily with the service's
+allowlisted origin and absolute state directory. Retain the JSON output in
+restricted operations records. It covers the preceding 28 complete UTC days.
+Reconcile the 96 expected slots per day against executions, missing slots and
+failures. The command exits unsuccessfully for coverage below 99%, observed
+availability below 99.5%, or unreadable evidence. No samples yield a null
+availability. Investigate missed slots before declaring a service incident.
+This report measures external probes only. API latency, individual saves and
+recovery objectives require separate records.

@@ -61,6 +61,14 @@ jobs:
           export GROUNDWORK_PLAYWRIGHT_MODULE="$RUNNER_TEMP/measurement/node_modules/playwright/index.mjs"
           node scripts/room-workflow-check.mjs > "$RUNNER_TEMP/synthetic-transfer.log"
 
+      - name: Verify synthetic browser sign-in and protected reopen
+        run: |
+          export GROUNDWORK_PLAYWRIGHT_MODULE="$RUNNER_TEMP/measurement/node_modules/playwright/index.mjs"
+          node "$RUNNER_TEMP/measurement/node_modules/playwright/cli.js" install --with-deps firefox webkit
+          for engine in chromium webkit firefox; do
+            GROUNDWORK_REVIEW_ENGINE="$engine" GROUNDWORK_REVIEW_EVIDENCE="artifacts/session-$engine.json" node scripts/qa-browser-check.mjs > "$RUNNER_TEMP/session-$engine.log"
+          done
+
       - name: Keep commit-specific measurement evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -69,6 +77,7 @@ jobs:
           path: |
             artifacts/measurements.json
             artifacts/measurement-transfer.json
+            artifacts/session-*.json
           retention-days: 30
           if-no-files-found: error
 

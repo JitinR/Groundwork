@@ -57,3 +57,45 @@ jobs:
       - name: Remove runner ciphertext after upload
         if: always()
         run: node --input-type=module -e 'import {rm} from "node:fs/promises"; import {join} from "node:path"; await rm(join(process.env.RUNNER_TEMP,"groundwork-encrypted-backup"),{recursive:true,force:true});'
+
+  recovery-drill:
+    needs: backup
+    if: github.event.repository.private == true && vars.OPS_REHEARSAL_ENABLED == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - name: Retrieve this run's encrypted pair on a separate runner
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: groundwork-encrypted-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sealed
+      - name: Prepare disposable PostgreSQL 17 tools
+        run: |
+          bash scripts/install-postgres-client.sh
+          sudo apt-get install --yes postgresql-17
+      - name: Verify snapshot, restore and compare all fingerprints
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          BACKUP_RESTORE_ACK: restore-into-empty-isolated-database
+        run: |
+          set -euo pipefail
+          umask 077
+          export PGHOST=127.0.0.1 PGPORT=54786 PGUSER=postgres
+          export PGPASSWORD="$(openssl rand -hex 32)"
+          cluster=$(mktemp -d)
+          printf '%s\n' "$PGPASSWORD" > "$cluster/bootstrap"
+          initdb -U postgres -D "$cluster/db" --auth=scram-sha-256 --pwfile="$cluster/bootstrap" --locale=C -E UTF8
+          : > "$cluster/bootstrap"
+          pg_ctl -D "$cluster/db" -l "$cluster/private.log" -o "-h 127.0.0.1 -p $PGPORT -k $cluster" -w start
+          trap 'pg_ctl -D "$cluster/db" -m fast -w stop' EXIT
+          createdb groundwork_restore_drill
+          export BACKUP_RESTORE_ALLOWED_HOST="$PGHOST:$PGPORT"
+          export BACKUP_RESTORE_DATABASE_URL="postgresql://postgres:$PGPASSWORD@$PGHOST:$PGPORT/groundwork_restore_drill"
+          node scripts/backup-rehearse.mjs "$RUNNER_TEMP/sealed" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1016,6 +1016,7 @@ export interface CivilSettings {
 }
 
 export interface CommunityDesign {
+  quantityBasis?: "allowances" | "authored";
   version: 1;
   branch: BuildingBranch;
   residentialStyle?: ResidentialStyle;
@@ -1080,6 +1081,8 @@ export interface CadAnalysisRecord {
 export interface CadWorkspaceState {
   /** The authored CAD walls and slab replace the nominal room envelope in exchanges. */
   authoredRoomShell?: boolean;
+  reviewActions?: import("./lib/coordinationReview").ReviewAction[];
+  roomIntent?: {basis:"clear"|"outside";widthMm:number;depthMm:number;thicknessMm:number;wallIds:string[]};
   version: 1;
   revision: number;
   levels?: BuildingLevel[];

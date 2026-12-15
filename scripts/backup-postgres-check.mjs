@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { connection } from './backup-common.mjs';
 import { exportBackup, verifyExportPrivileges } from './backup-export.mjs';
+import { rehearse } from './backup-rehearse.mjs';
 import { verifyBackup } from './backup-verify.mjs';
 import { sha256Hex } from '../server/src/crypto.ts';
 import { POSTGRES_SCHEMA_VERSION, postgresMigrationSql } from '../server/src/postgresDatabase.ts';
@@ -118,7 +119,7 @@ async function assertPinnedReview(client, fixture) {
 
 const sourceUrl = process.env.OPERATIONS_POSTGRES_TEST_URL;
 const restoreUrl = process.env.OPERATIONS_POSTGRES_RESTORE_URL;
-const host = '127.0.0.1:5432';
+const host = new URL(sourceUrl).host;
 const source = connection(sourceUrl, host, { restore: true }).client;
 const target = connection(restoreUrl, host, { restore: true }).client;
 assert.notEqual(decodeURIComponent(new URL(sourceUrl).pathname), decodeURIComponent(new URL(restoreUrl).pathname),
@@ -156,13 +157,17 @@ try {
     await assert.rejects(verifyExportPrivileges(backup), /full SELECT coverage/);
     await source.query(await readFile('scripts/backup-role.sql', 'utf8'));
   } finally { await backup.end(); }
-  const env = { BACKUP_EXPORT_ACK: 'read-only-groundwork-export', BACKUP_DATABASE_URL: exportUrl.toString(), BACKUP_ALLOWED_HOST: host, BACKUP_ENCRYPTION_KEY: randomBytes(32).toString('base64'), BACKUP_OUTPUT_DIR: directory, BACKUP_RESTORE_DATABASE_URL: restoreUrl, BACKUP_RESTORE_ALLOWED_HOST: host, BACKUP_RESTORE_ACK: 'restore-into-empty-isolated-database' };
+  const env = { BACKUP_EXPORT_ACK: 'read-only-groundwork-export', BACKUP_DATABASE_URL: exportUrl.toString(), BACKUP_ALLOWED_HOST: host, BACKUP_ENCRYPTION_KEY: randomBytes(32).toString('base64'), BACKUP_OUTPUT_DIR: join(directory, 'sealed'), BACKUP_RESTORE_DATABASE_URL: restoreUrl, BACKUP_RESTORE_ALLOWED_HOST: host, BACKUP_RESTORE_ACK: 'restore-into-empty-isolated-database' };
   const exportStarted = performance.now();
   const exported = await exportBackup(env);
   const exportMs = Math.round(performance.now() - exportStarted);
   assert.equal((await verifyBackup(exported.archive, { BACKUP_ENCRYPTION_KEY: env.BACKUP_ENCRYPTION_KEY })).restored, false);
   const restoreStarted = performance.now();
-  const verified = await verifyBackup(exported.archive, env);
+  const { BACKUP_DATABASE_URL, ...restoreOnly } = env;
+  assert.ok(BACKUP_DATABASE_URL);
+  const drill = await rehearse(env.BACKUP_OUTPUT_DIR, restoreOnly);
+  assert.equal(drill.ok, true);
+  const verified = { restored: drill.ok, tables: drill.restoredTables };
   const restoreMs = Math.round(performance.now() - restoreStarted);
   assert.equal(verified.restored, true);
   await assert.rejects(verifyBackup(exported.archive, env), /empty/);
@@ -175,6 +180,6 @@ try {
     { relname: 'project_share_decisions', relrowsecurity: true, runtime_grant: false },
     { relname: 'project_share_issues', relrowsecurity: true, runtime_grant: false },
   ]);
-  console.log(JSON.stringify({ ok: true, synthetic: true, schemaVersion: POSTGRES_SCHEMA_VERSION,
+  console.log(JSON.stringify({ ok: true, synthetic: true, snapshotAgeMs: drill.snapshotAgeMs, schemaVersion: POSTGRES_SCHEMA_VERSION,
     restoredTables: verified.tables, pinnedReviewRestored: true, issuedArtifactsRestored: 2, exportMs, restoreMs }));
 } finally { await source.end(); await target.end(); await rm(directory, { recursive: true, force: true }); }

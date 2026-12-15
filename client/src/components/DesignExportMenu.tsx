@@ -361,7 +361,7 @@ function DocumentationEditor({
       <DocSection title="Annotations and tags" addLabel="Add annotation" onAdd={addAnnotation}>
         <datalist id="documentation-targets">{inventory.slice(0, 200).map(record => <option key={`${record.scope}:${record.id}`} value={record.id}>{String(record.values.name)} / {record.scope}</option>)}</datalist>
         {docs.annotations.map((annotation) => <div key={annotation.id} className="grid gap-2 rounded-lg border border-slate-800 bg-slate-950/30 p-2 sm:grid-cols-[auto_1fr_auto]">
-          <Input aria-label="Annotation tag" value={annotation.tag ?? ""} placeholder="TAG" onChange={(e) => update<DocumentationAnnotation>("annotations", annotation.id, { tag: e.target.value })} className="w-24" />
+          <Input aria-label="Annotation tag" value={annotation.tag ?? ""} placeholder="REV or ROOM" title="Use REV with a model target for a plan revision cloud, or ROOM for a room-use note." onChange={(e) => update<DocumentationAnnotation>("annotations", annotation.id, { tag: e.target.value })} className="w-24" />
           <Input aria-label="Annotation text" value={annotation.text} onChange={(e) => update<DocumentationAnnotation>("annotations", annotation.id, { text: e.target.value })} />
           <Button variant="danger" size="sm" onClick={() => remove("annotations", annotation.id)}>Delete</Button>
           <Select aria-label="Annotation view" value={annotation.viewId ?? ""} onChange={event => update<DocumentationAnnotation>("annotations", annotation.id, { viewId: event.target.value || undefined })}><option value="">All views</option>{docs.views.map(view => <option key={view.id} value={view.id}>{view.name}</option>)}</Select>

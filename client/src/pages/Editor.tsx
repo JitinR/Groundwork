@@ -1,4 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import { RoomCheck } from "../components/RoomCheck";
+import { RecoveryControl } from "../components/RecoveryControl";
+import { saveProblem } from "../lib/projectCapacity";
 import { useParams } from "react-router-dom";
 import {
   getProject,
@@ -290,10 +293,13 @@ export function Editor() {
         const loadAtSave = loadGeneration.current;
         try {
           setSaving(true);
+          const patch = { name: draft.name, projectType: draft.projectType, widthMm: d.room.widthMm, depthMm: d.room.depthMm, designData: JSON.stringify(d), baseRevision: draft.baseRevision, expectedAccountId: user.id };
+          const problem = saveProblem(JSON.parse(patch.designData), new TextEncoder().encode(JSON.stringify(patch)).length);
+          if (problem) throw new ApiError(413, problem + " Use Storage to download a recovery copy.");
           if (typeof navigator !== "undefined" && !navigator.onLine) {
             throw new TypeError("Offline: Network disconnected");
           }
-          const saved = await patchProject(id, { name: draft.name, projectType: draft.projectType, widthMm: d.room.widthMm, depthMm: d.room.depthMm, designData: JSON.stringify(d), baseRevision: draft.baseRevision, expectedAccountId: user.id });
+          const saved = await patchProject(id, patch);
           if (currentScope !== scopeRef.current || loadAtSave !== loadGeneration.current || !localWriteAllowed(user.id, write)) return;
           revisionRef.current = saved.revision; pendingBaseRevision.current = null; blockedSaveStatus.current = undefined;
           acknowledged.current = { design: d, name: draft.name, projectType: draft.projectType };
@@ -740,7 +746,7 @@ export function Editor() {
     return <Suspense fallback={<div className="flex min-h-[65vh] items-center justify-center"><Spinner className="h-7 w-7" /></div>}>
       <CadWorkspace key={id} design={design} onChange={changeDesign} projectName={name} readOnly={projectRole === "viewer"} saving={saving} saved={!pendingDraft} savedRevision={sharingBlocked ? undefined : revisionRef.current} remoteRevision={remoteRevision}
         onSave={() => scheduleSave(design)} draftingAvailable={Boolean(communityActive || infraActive)} onLegacy={target => { setModuleTarget(target); setCadWorkspaceActive(false); }}
-        projectControls={<><CollaborationStatus projectId={id!} onRemoteEvent={onCollaborationEvent} /><ProjectHistory projectId={id!} role={projectRole} currentDesign={design} currentRevision={revisionRef.current} sharingBlocked={sharingBlocked} onRestored={onHistoryRestore} />{recoveryControls}<Suspense fallback={null}><ProjectEngineeringBasisControl value={design.engineeringBasis} disabled={projectRole === "viewer"} onChange={engineeringBasis => changeDesign({ ...design, engineeringBasis })} /></Suspense></>} />
+        projectControls={<><RoomCheck design={design}/><RecoveryControl design={design} draft={pendingDraft ?? undefined} patch={{name,projectType,widthMm:design.room.widthMm,depthMm:design.room.depthMm,baseRevision:revisionRef.current,expectedAccountId:user?.id}}/><CollaborationStatus projectId={id!} onRemoteEvent={onCollaborationEvent} /><ProjectHistory projectId={id!} role={projectRole} currentDesign={design} currentRevision={revisionRef.current} sharingBlocked={sharingBlocked} onRestored={onHistoryRestore} />{recoveryControls}<Suspense fallback={null}><ProjectEngineeringBasisControl value={design.engineeringBasis} disabled={projectRole === "viewer"} onChange={engineeringBasis => changeDesign({ ...design, engineeringBasis })} /></Suspense></>} />
     </Suspense>;
   }
 

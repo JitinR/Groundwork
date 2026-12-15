@@ -97,9 +97,19 @@ export function computeTakeoff(design: CommunityDesign): TakeoffResult {
   const rampConcrete = ramp ? ramp.length * (
     ramp.width * BASEMENT_RAMP_DECK_M + 2 * BASEMENT_RAMP_EDGE_WIDTH_M * BASEMENT_RAMP_EDGE_HEIGHT_M
   ) : 0;
-  const draftedStructural = (design.drafts ?? [])
-    .filter((draft) => draft.kind === "wall" || draft.kind === "slab" || draft.kind === "column" || draft.kind === "roof")
-    .reduce((sum, draft) => sum + draft.w * draft.d * Math.max(draft.h ?? 0.2, 0.05), 0);
+  const modeled=(design.drafts??[]).filter(o=>["wall","slab","column","roof","beam"].includes(o.kind));
+  // Unknown scope is never additive. Select a complete basis for structural concrete.
+  let gross=0,deductions=0,excluded=0;
+  for(const o of modeled){
+    if(o.points?.length || o.family?.type==="circular-column" || !(o.w>0 && o.d>0 && o.h && o.h>0)){excluded++;continue;}
+    const volume=o.w*o.d*o.h;
+    const voids=(o.openings??[]).reduce((n,h)=>n+h.widthM*h.heightM*o.d,0);
+    if(!Number.isFinite(volume+voids)||voids<0||voids>volume){excluded++;continue;}
+    gross+=volume;deductions+=voids;
+  }
+  const draftedStructural=gross-deductions;
+  const authored=design.quantityBasis==="authored" || (!design.quantityBasis && !design.towers.length && !ug);
+  const basisNote="Waste excluded. No rates, source or pricing date supplied. Confirm material and scope with QS.";
   const concreteItems: TakeoffItem[] = [
     { key: "raft", group: "Concrete", label: "Foundation raft / mat", qty: round(raft), unit: "m³", basis: "Pit area × 0.6 m" },
     { key: "basement-slabs", group: "Concrete", label: "Basement floor slabs", qty: round(basementSlabs), unit: "m³", basis: "Pit area × 0.3 m × levels" },
@@ -110,7 +120,15 @@ export function computeTakeoff(design: CommunityDesign): TakeoffResult {
     { key: "drafted-structural", group: "Concrete", label: "Drafted structural elements", qty: round(draftedStructural), unit: "m³", basis: "Stored wall, slab, column and roof geometry, counted separately" },
     { key: "ramp", group: "Concrete", label: "Vehicle ramp (deck + walls)", qty: round(rampConcrete), unit: "m³", basis: "Horizontal run × deck and edge cross sections" },
   ];
-  const concrete = round(concreteItems.reduce((total, item) => total + item.qty, 0));
+  for(const item of concreteItems){
+    const measured=item.key==="drafted-structural";
+    const include=measured===authored;
+    if(!include) item.group="Excluded from totals";
+    const detail=measured ? "Rectangular gross "+round(gross)+" m³, openings "+round(deductions)+" m³, net "+round(draftedStructural)+" m³. Unsupported objects "+excluded+"." : item.basis;
+    item.label=(include ? measured?"Measured · ":"Provisional · " : "Superseded · ")+item.label;
+    item.basis=detail+" "+(include?"Included. ":"Excluded from totals. ")+basisNote;
+  }
+  const concrete = round(concreteItems.reduce((total, item) => total + (item.group==="Concrete"?item.qty:0), 0));
 
   const steel = concrete * 0.1; // 100 kg/m³ → tonnes
   const formwork = concrete * 8; // m² of formwork per m³
@@ -178,7 +196,7 @@ export function computeTakeoff(design: CommunityDesign): TakeoffResult {
     { key: "aggregate", group: "Binders", label: "Coarse aggregate", qty: round(aggregateM3), unit: "m³", basis: "Concrete + block infill" },
   ];
 
-  const groupOrder = ["Earthwork", "Concrete", "Steel", "Masonry", "Finishes", "Facade", "Site & external", "Schedules", "Binders"];
+  const groupOrder = ["Earthwork", "Concrete", "Steel", "Masonry", "Finishes", "Facade", "Site & external", "Schedules", "Binders", "Excluded from totals"];
   const groups = groupOrder
     .map((g) => ({ group: g, items: items.filter((i) => i.group === g) }))
     .filter((g) => g.items.length > 0);

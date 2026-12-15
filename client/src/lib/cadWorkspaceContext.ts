@@ -34,7 +34,7 @@ export function canCreateMeasuredRoomPlan(design: Design): boolean {
 }
 
 /** Uses the existing room width and depth as the outside faces of the editable concept. */
-export function measuredRoomPlanCommand(design: Design, levelId: string, elevation: number): CadCommand {
+export function measuredRoomPlanCommand(design: Design, levelId: string, elevation: number, options: { thicknessM?: number; split?: 0 | 0.5 | 0.6; openings?: boolean } = {}): CadCommand {
   if (!canCreateMeasuredRoomPlan(design)) throw new Error("A measured room plan requires an empty room CAD model.");
   const level = cadLevels(design).find(candidate => candidate.id === levelId);
   if (!level || !Number.isFinite(elevation)) throw new Error("Choose a valid working level for the measured room plan.");
@@ -42,14 +42,18 @@ export function measuredRoomPlanCommand(design: Design, levelId: string, elevati
   const width = widthMm / 1000;
   const depth = depthMm / 1000;
   const height = wallHeightMm / 1000;
-  const wallThickness = Math.min(.12, width / 8, depth / 8);
+  const wallThickness = options.thicknessM ?? Math.min(.12, width / 8, depth / 8);
+  const split = options.split ?? .5;
   if (![width, depth, height, wallThickness].every(value => Number.isFinite(value) && value >= CAD_MIN_SIZE_M && value <= CAD_MAX_SIZE_M)) {
     throw new Error("Set valid room dimensions in Project modules before creating a measured plan.");
   }
   const slabThickness = .15;
   const innerDepth = depth - 2 * wallThickness;
-  const bayWidth = (width - 3 * wallThickness) / 2;
-  const bayCentre = (width - wallThickness) / 4;
+  const divider = split ? (split - .5) * width : 0;
+  const edge = width / 2 - wallThickness;
+  const left = split ? edge + divider - wallThickness/2 : 2 * edge;
+  const right = split ? edge - divider - wallThickness/2 : 2 * edge;
+  if (Math.min(left, right, innerDepth) <= 0) throw new Error("Walls leave no usable floor space.");
   const floorPlanPart = (kind: "wall" | "slab", label: string, dimensions: Pick<DraftElement, "w" | "d" | "h">, base: number) => {
     const object = createCadObject(kind, level);
     const finish = kind === "wall" ? wallColor : floorColor;
@@ -61,6 +65,7 @@ export function measuredRoomPlanCommand(design: Design, levelId: string, elevati
   };
   const wall = (label: string, span: number) => floorPlanPart("wall", label, { w: span, d: wallThickness, h: height }, elevation);
   const opening = (kind: "door" | "window", span: number, offsetM: number): DraftElement["openings"] => {
+    if (options.openings === false) return undefined;
     const widthM = kind === "door" ? .9 : 1.2;
     const heightM = kind === "door" ? 2.1 : 1;
     const sillM = kind === "door" ? 0 : .9;
@@ -70,11 +75,11 @@ export function measuredRoomPlanCommand(design: Design, levelId: string, elevati
   };
   const objects = [
     floorPlanPart("slab", "Room slab", { w: width, d: depth, h: slabThickness }, elevation - slabThickness),
-    { ...wall("North perimeter wall", width), z: -(depth - wallThickness) / 2, openings: opening("window", bayWidth, bayCentre) },
-    { ...wall("South perimeter wall", width), z: (depth - wallThickness) / 2, openings: opening("door", bayWidth, -bayCentre) },
+    { ...wall("North perimeter wall", width), z: -(depth - wallThickness) / 2, openings: opening("window", right, edge - right/2) },
+    { ...wall("South perimeter wall", width), z: (depth - wallThickness) / 2, openings: opening("door", left, left/2 - edge) },
     { ...wall("East perimeter wall", innerDepth), x: (width - wallThickness) / 2, rotationDeg: 90 },
     { ...wall("West perimeter wall", innerDepth), x: -(width - wallThickness) / 2, rotationDeg: 90 },
-    { ...wall("Interior partition", innerDepth), rotationDeg: 90, openings: opening("door", innerDepth, 0) },
+    ...(split ? [{ ...wall("Interior partition", innerDepth), x: divider, rotationDeg: 90, openings: opening("door", innerDepth, 0) }] : []),
   ];
   return { type: "batch", authoredRoomShell: true, expectedRevision: design.cad?.revision ?? 0, commands: objects.map(object => ({ type: "create", object })) };
 }

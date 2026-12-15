@@ -64,6 +64,7 @@ function titleBlock(page: PdfPage, projectName: string, definition: Documentatio
   text(page, safe(projectName).toUpperCase(), 250, 42, 8, true);
   text(page, `${definition.number}${continuation > 1 ? ` / ${continuation}` : ""} | ${definition.name}`.slice(0, 40), W - 205, 42, 8, true);
   text(page, `${docs.projectNumber} | ${docs.client || "UNASSIGNED CLIENT"} | ${docs.issueDate}${view ? classification.startsWith("CAD SECTION") ? " | CAD SECTION" : classification.startsWith("MODEL PROJECTION") ? " | CAD PROJECTION" : " | SCHEMATIC VIEW" : ""}`.slice(0, 100), margin + 8, 67, 7, true);
+  text(page, ("BY "+(docs.author || "UNASSIGNED")+" / "+docs.projectNumber+" / "+definition.number).slice(0,55), 345,67,7);
   text(page, docs.status === "issued" ? "ISSUED / REVIEW COPY" : docs.status.toUpperCase(), W - 115, 67, 7, true);
 }
 
@@ -88,6 +89,45 @@ function cadViewLayout(design: Design, view: DocumentationView): CadViewLayout {
   return { projection, denominator, pointsPerMetre, dimensionStyle: technicalGraphicsSettings(design.technicalGraphics).dimensionStyle, section: view.kind === "section" ? view.section : undefined,
     originX: CAD_DRAWING.x + (CAD_DRAWING.width - width * pointsPerMetre) / 2 - (bounds?.minX ?? 0) * pointsPerMetre,
     originY: CAD_DRAWING.y + (CAD_DRAWING.height - height * pointsPerMetre) / 2 - (bounds?.minY ?? 0) * pointsPerMetre };
+}
+
+function reviewOverlay(page: PdfPage, layout: CadViewLayout, design:Design, docs:DocumentationMetadata, view:DocumentationView){
+  const {projection:p,pointsPerMetre:k,originX,originY}=layout;
+  if(p.kind!=="plan" || !p.geometryBounds)return [] as string[];
+  const datum=p.geometryBounds.minX;
+  const included=new Set(p.includedObjectIds);
+  const walls=cadObjects(design).filter(o=>o.kind==="wall" && included.has(o.id)).sort((a,b)=>a.x-b.x);
+  const refs=walls.map(o=>(o.label||o.id)+" ["+o.id+"] | centre X "+((o.x-datum)*1000).toFixed(1)+" mm from projected minimum X");
+  const basis=design.cad?.roomIntent;
+  const heading=basis?"ORIGINAL ROOM "+basis.basis.toUpperCase()+" "+basis.widthMm+" x "+basis.depthMm+" mm":"ROOM BASIS UNCONFIRMED";
+  const roomUse=docs.annotations.find(a=>a.tag==="ROOM"&&(!a.viewId||a.viewId===view.id))?.text||"USE UNASSIGNED";
+  text(page,(heading+" | "+roomUse+" | MODEL r"+(design.cad?.revision??0)).slice(0,94),300,114,7,true);
+  const centre=walls.find(o=>o.label?.toLowerCase().includes("partition")) ?? walls.find(o=>o.x>datum+.2 && o.x<p.geometryBounds!.maxX-.2 && Math.abs(o.rotationDeg%180)===90);
+  if(centre){
+    const a=originX+datum*k,b=originX+centre.x*k;
+    line(page,a,149,b,149,.35);line(page,a,146,a,152,.35);line(page,b,146,b,152,.35);
+    text(page,"Partition CL from left extent "+((centre.x-datum)*1000).toFixed(1)+" mm",300,104,7);
+  }
+  const targets=new Set(docs.annotations.filter(a=>a.tag==="REV"&&(!a.viewId||a.viewId===view.id)).map(a=>a.targetId));
+  for(const id of targets){
+    if(!id||!included.has(id))continue;
+    const points=p.paths.filter(path=>path.objectId===id).flatMap(path=>path.points);
+    if(!points.length)continue;
+    const xs=points.map(q=>originX+q.x*k),ys=points.map(q=>originY+q.y*k);
+    const x1=Math.min(...xs)-4,x2=Math.max(...xs)+4,y1=Math.min(...ys)-4,y2=Math.max(...ys)+4;
+    command(page,"% Revision cloud "+safe(id));
+    let path=num(x1)+" "+num(y1)+" m ";
+    for(const [a,b,c,d] of [[x1,y1,x2,y1],[x2,y1,x2,y2],[x2,y2,x1,y2],[x1,y2,x1,y1]]){
+      const length=Math.hypot(c-a,d-b),steps=Math.max(1,Math.ceil(length/10));
+      const dx=(c-a)/steps,dy=(d-b)/steps;
+      for(let j=0;j<steps;j++){
+        const x=a+j*dx,y=b+j*dy;
+        path+=[x+dy*.5,y-dx*.5,x+dx+dy*.5,y+dy-dx*.5,x+dx,y+dy].map(num).join(" ")+" c ";
+      }
+    }
+    command(page,"q 0.6 w "+path+"h S Q");
+  }
+  return ["Room schedule | "+heading+" | "+roomUse,"Setting out in model X from the drawn left extent. Verify all datums before use.",...refs];
 }
 
 function renderCadView(page: PdfPage, layout: CadViewLayout) {
@@ -306,7 +346,7 @@ function reviewQuantities(design: Design) {
       records.push({ label: "Modeled surface parking", qty: bays.length, unit: "bays", basis: "2.5 x 5 m outlines within the local plot rectangle" });
     }
     const hasEstimateInputs = hasSiteInput || community.towers.length || community.amenities.length || community.parking.mode !== "none";
-    const estimates = hasEstimateInputs ? computeTakeoff(community).items.filter(item => item.qty !== 0 && item.group !== "Schedules" && item.key !== "bays") : [];
+    const estimates = hasEstimateInputs ? computeTakeoff(community).items.filter(item => item.qty !== 0 && item.group !== "Schedules" && item.group !== "Excluded from totals" && item.key !== "bays") : [];
     const basement = community.parking.mode === "underground" ? community.parking.underground : undefined;
     const warning = basement && !(Number(basement.parkingWidthM) > 0 && Number(basement.parkingLengthM) > 0)
       ? "Basement estimates use a fallback footprint. Enter the pit width and length and verify the quantities."
@@ -501,6 +541,7 @@ function buildPages(projectName: string, design: Design, preparation: ReturnType
         if (layout) {
           renderCadView(p, layout);
           const projectionNotes = [
+            ...reviewOverlay(p,layout,design,docs,view),
             "Scope: authored CAD objects only. Room furniture, generated buildings/site/terrain and MEP/network geometry are not included in this drawing.",
             layout.section ? `Declared vertical cut: ${layout.section.axis.toUpperCase()}=${layout.section.offsetM} m; look direction ${view.orientation}. Only intersected supported solids are drawn, with no beyond-plane geometry.` : "Top projections are not floor cuts. Elevations project all supported edges; overlapping objects remain visible. Circles use standard PDF cubic curves.",
             ...(layout.projection.kind === "plan" && layout.projection.geometryBounds ? ["Plan extent dimensions measure visible projected geometry within the selected level scope. Authored dimensions are excluded from the extent calculation."] : []),

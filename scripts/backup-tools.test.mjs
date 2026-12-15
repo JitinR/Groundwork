@@ -66,3 +66,23 @@ test('PostgreSQL fingerprints canonicalize floating, binary and time output acro
     await engine.exec('COMMIT');
   } finally { await engine.close(); }
 });
+
+import { recoveryEvidence, rehearse } from './backup-rehearse.mjs';
+
+test('only a timely authenticated restore can pass the database rehearsal', () => {
+  const now = Date.parse('2026-12-15T12:00:00Z');
+  const result = {ok:true, authenticated:true, restored:true, tables:49, createdAt:new Date(now).toISOString(),
+    snapshotAt:new Date(now-86400000).toISOString()};
+  const ok = recoveryEvidence(result, now, 14400000);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.applicationReopenVerified, false);
+  assert.equal(recoveryEvidence(result, now+1, 100).ok, false);
+  assert.equal(recoveryEvidence(result, now, 14400001).ok, false);
+  for (const patch of [{restored:false},{authenticated:false},{tables:0},{snapshotAt:undefined},{snapshotAt:new Date(now+5000).toISOString()}])
+    assert.throws(()=>recoveryEvidence({...result,...patch},now,125),/evidence/);
+});
+test('restore cannot use live source credentials or an application key', async () => {
+  const env = {BACKUP_RESTORE_DATABASE_URL:'local', BACKUP_RESTORE_ACK:'restore-into-empty-isolated-database'};
+  for (const field of ['MASTER_KEY','DATABASE_URL','BACKUP_DATABASE_URL','PREVIOUS_MASTER_KEY'])
+    await assert.rejects(rehearse('unused',{...env,[field]:'test'}),/isolated/);
+});

@@ -1,3 +1,4 @@
+import { recordProbe, healthWindow } from './operational-window.mjs';
 import { performance } from 'node:perf_hooks';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -35,8 +36,10 @@ export async function probe(origin, { fetcher = fetch, timeoutMs = 15000 } = {})
 }
 export async function alert(report, env = process.env, createTransport) {
   if (env.OPS_SEND_ALERTS !== '1') return { sent: false, reason: 'alerts_not_enabled' };
-  const email = /^[^\s<>@\r\n]+@[^\s<>@\r\n]+\.[^\s<>@\r\n]+$/;
+  const email = /^[^\s<>@,;:\r\n]+@[^\s<>@,;:\r\n]+\.[^\s<>@,;:\r\n]+$/;
   if (!email.test(env.OPS_ALERT_TO || '') || !email.test(env.MAIL_FROM || '') || !env.MAIL_HOST || !env.MAIL_USER || !env.MAIL_PASS) throw new Error('Private SMTP and an explicitly authorized recipient are required');
+  const requested = env.OPS_DEPUTY_TO;
+  const deputy = requested && email.test(requested) && requested.toLowerCase() !== env.OPS_ALERT_TO.toLowerCase() ? requested : null;
   const port = Number(env.MAIL_PORT || 465);
   if (![465, 587].includes(port)) throw new Error('Operational SMTP requires TLS port 465 or 587');
   const transport = (createTransport ?? requireServer('nodemailer').createTransport)({ host: env.MAIL_HOST, port, secure: port === 465, requireTLS: true, auth: { user: env.MAIL_USER, pass: env.MAIL_PASS }, tls: { rejectUnauthorized: true }, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000, logger: false, debug: false });
@@ -45,8 +48,15 @@ export async function alert(report, env = process.env, createTransport) {
   const summary = cadence ? 'Groundwork could not verify timely external health monitoring.' : `Groundwork operational check failed after ${report.samples.length} health attempts.`;
   const age = cadence && Number.isFinite(report.ageMinutes) ? `\nPrevious scheduled check completed ${report.ageMinutes} minutes ago.` : '';
   try {
-    await transport.sendMail({ from: env.MAIL_FROM, to: env.OPS_ALERT_TO, subject, text: `${summary}\nTarget: ${report.origin}\nUTC: ${report.checkedAt}\nReason: ${report.reason || report.samples.at(-1)?.reason}${age}\nInspect the GitHub Actions Operations health run and docs/INCIDENTS.md.\nNo customer data or credentials are attached.` });
-    return { sent: true };
+    const deliver = async to => transport.sendMail({ from: env.MAIL_FROM, to, subject, text: `${summary}\nTarget: ${report.origin}\nUTC: ${report.checkedAt}\nReason: ${report.reason || report.samples.at(-1)?.reason}${age}\nInspect the GitHub Actions Operations health run and docs/INCIDENTS.md.\nNo customer data or credentials are attached.` });
+    const deliveries = await Promise.allSettled([env.OPS_ALERT_TO, ...(deputy ? [deputy] : [])].map(deliver));
+    const accepted = deliveries.map(result => result.status === 'fulfilled' && !result.value?.rejected?.length);
+    if (!deputy) {
+      if (!accepted[0]) throw Error('Primary alert failed');
+      if (requested) return { sent:true, primary:true, deputy:false, reason:'invalid_deputy_configuration' };
+      return { sent: true };
+    }
+    return { sent: accepted.some(Boolean), primary: accepted[0], deputy: accepted[1] };
   } finally { transport.close(); }
 }
 export async function backupFreshness(env = process.env, request = fetch, now = Date.now()) {
@@ -150,7 +160,8 @@ export async function checkIndependentHealth(env = process.env, { request = fetc
   if (!directory || !isAbsolute(directory)) throw new Error('An absolute monitor state directory is required');
   const path = join(directory, 'probe-state.json');
   const alertsEnabled = env.OPS_SEND_ALERTS === '1';
-  const cadence = await lastIndependentProbe(path, origin, now(), alertsEnabled);
+  const started = now();
+  const cadence = await lastIndependentProbe(path, origin, started, alertsEnabled);
   const health = await inspectHealth(env, { request, now, wait });
   const report = { ...health, ok: health.ok && cadence.ok, reason: health.ok && !cadence.ok ? cadence.reason : health.reason, cadence };
   if (!report.ok && alertsEnabled) {
@@ -158,6 +169,7 @@ export async function checkIndependentHealth(env = process.env, { request = fetc
       report.alert = await notify(health.ok ? { ...report, samples: [], ageMinutes: cadence.ageMinutes } : report, env);
     } catch { report.alert = { sent: false, reason: 'alert_delivery_failed' }; }
   }
+  await recordProbe(directory, origin, started, health.samples[0].ok);
   const pendingCadence = alertsEnabled && !cadence.ok && (!health.ok || !report.alert?.sent) ? cadence : undefined;
   const temporary = join(directory, `.probe-state-${randomUUID()}.tmp`);
   try {
@@ -169,7 +181,13 @@ export async function checkIndependentHealth(env = process.env, { request = fetc
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const mode = process.argv[2];
-  const check = mode === '--cadence' ? checkMonitorCadence
+  const check = mode === '--report' ? async () => {
+    const env = process.env;
+    const dir = env.OPS_MONITOR_STATE_DIRECTORY || env.STATE_DIRECTORY;
+    if (!dir || !isAbsolute(dir)) throw Error('State directory required');
+    const report = await healthWindow(dir,allowedOrigin(env.OPS_HEALTH_ORIGIN,env.OPS_HEALTH_ALLOWED_ORIGINS));
+    return {...report,ok:report.status==='met'};
+  } : mode === '--cadence' ? checkMonitorCadence
     : mode === '--watch-cadence' ? () => checkMonitorCadence(process.env, { independent: true })
     : mode === '--independent-probe' ? checkIndependentHealth : checkHealth;
   check().then(result => { console.log(JSON.stringify(result)); if (!result.ok) process.exitCode = 1; }).catch(() => { console.error('External monitoring failed: check the explicit origin allowlist and private alert configuration.'); process.exitCode = 1; });

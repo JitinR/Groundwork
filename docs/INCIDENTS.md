@@ -65,3 +65,20 @@ Approval to resume ordinary releases:
 
 Track actions to completion; avoid assigning blame or substituting a restart for
 root-cause evidence. Keep customer data and secrets out of public issue trackers.
+
+## Deputy activation and absence drill
+
+Secondary coverage remains unassigned. The service owner records the duty holder,
+time zone, days, hours, acknowledgment channel and written acceptance before
+configuring `OPS_DEPUTY_TO` in the monitor. Use one approved address distinct from
+the primary. Leave the setting empty until then. Storage or a recovery operator
+without response duties does not fill the role.
+
+During agreed cover, use an approved synthetic SEV1 drill with the primary
+unavailable. The monitor attempts separate deliveries so a primary transport
+failure cannot prevent deputy notification. Inspect both delivery flags and
+resolve any invalid configuration. A mail server accepting a message is not
+an acknowledgment. Record the UTC trigger, receipt, human acknowledgment,
+takeover, decision and closure in the private incident log. Escalate a missing
+acknowledgment at 15 minutes to the service owner, record the missed target and
+repeat the drill after remediation. No 24-hour coverage may be inferred.
