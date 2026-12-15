@@ -227,3 +227,13 @@
 .cad-finding ol { margin: 0; padding: 0 0 0 16px; list-style: decimal; }
 .cad-finding li { margin-bottom: 10px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .cad-finding small { display: block; color: var(--cad-muted); }
+
+/* Keep the selection overlay in the visible canvas at high desktop zoom. */
+@media (max-width: 760px) and (max-height: 500px) {
+  .local-studio .cad-workspace { min-height: 456px; }
+  .cad-viewport-note { display: none; }
+}
+@media (max-width: 220px) {
+  .local-studio .cad-workspace { grid-template-columns: 0 minmax(0, 1fr) 0; }
+  .cad-viewport:has([data-cad-dimension][style*="display: block"]) [aria-label="Viewport orientation cube"] { visibility: hidden; }
+}

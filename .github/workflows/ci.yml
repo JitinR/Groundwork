@@ -43,6 +43,25 @@ jobs:
       - name: Verify integrated deployment output
         run: node scripts/deployment-preflight.mjs --build-only
 
+      - name: Check measured dimensions and zoom in an isolated browser
+        env:
+          GROUNDWORK_REVIEW_ENGINE: chromium
+          GROUNDWORK_REVIEW_EVIDENCE: artifacts/measurements.json
+        run: |
+          npm install --prefix "$RUNNER_TEMP/measurement" --ignore-scripts --no-fund --no-audit playwright@1.62.1
+          node "$RUNNER_TEMP/measurement/node_modules/playwright/cli.js" install --with-deps --only-shell chromium
+          export GROUNDWORK_PLAYWRIGHT_MODULE="$RUNNER_TEMP/measurement/node_modules/playwright/index.mjs"
+          node scripts/measurement-browser-check.mjs
+
+      - name: Keep commit-specific measurement evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measurements-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/measurements.json
+          retention-days: 30
+          if-no-files-found: error
+
       - name: Test server
         run: npm run test -w server
 

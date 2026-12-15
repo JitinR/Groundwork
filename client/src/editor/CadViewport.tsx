@@ -1,3 +1,4 @@
+import { dimension, placeDimensions, type Unit } from "../lib/cadDimensions";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -25,6 +26,7 @@ export interface CadViewportApi {
   exportGlb(): Promise<Blob>;
 }
 interface Props {
+  units?: Unit;
   design: Design; selectedId: string | null;
   onSelect: (id: string | null) => void; onPreview: (next: Design | null) => void; onCommit: (next: Design, label: string) => void;
   onRequestNumericFocus: () => void;
@@ -80,6 +82,12 @@ export function CadViewport(props: Props) {
     const hoverBox = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color("#89b4c7")); hoverBox.visible = false; hoverBox.renderOrder = 13; scene.add(hoverBox);
     const axes = new THREE.AxesHelper(2); axes.position.set(0,.005,0); scene.add(axes);
     const snapMarker = new THREE.Mesh(new THREE.OctahedronGeometry(1), new THREE.MeshBasicMaterial({color:"#e5b86c",depthTest:false})); snapMarker.visible = false; snapMarker.renderOrder = 30; overlays.add(snapMarker);
+    const leaders = Array.from({length:3},()=>{
+      const line = document.createElement("div");
+      line.style.cssText = "display:none;position:absolute;pointer-events:none;height:1px;transform-origin:0 50%;background:var(--cad-accent,#a5d68d);opacity:.8";
+      dimensionOverlay.current?.append(line);
+      return line;
+    });
     const dimensionLabels: HTMLButtonElement[] = [];
     for (const axis of ["x","y","z"] as const) { const label=document.createElement("button"); label.type="button";label.dataset.cadDimension=axis;label.style.cssText="position:absolute;pointer-events:auto;cursor:text;transform:translate(-50%,-50%);padding:3px 5px;background:var(--cad-panel,#162126);border:1px solid var(--cad-line,#596c7299);color:var(--cad-ink,#e6efdc);font:10px ui-monospace,monospace;white-space:nowrap;border-radius:2px;display:none";label.addEventListener("click",()=>beginNumericResize(axis));dimensionOverlay.current?.append(label); dimensionLabels.push(label); }
     const clip = new THREE.Plane(new THREE.Vector3(0,-1,0),0);
@@ -93,11 +101,42 @@ export function CadViewport(props: Props) {
       for(const arrow of flowArrows){const length=Math.max(.05,unitsPerPixel(arrow.position)*22);arrow.setLength(length,length*.35,length*.22);}
       if (cube.current) { const euler=new THREE.Euler().setFromQuaternion(camera.quaternion,"YXZ"); cube.current.style.transform=`rotateX(${euler.x*180/Math.PI-20}deg) rotateY(${-euler.y*180/Math.PI+35}deg)`; }
       const selected=cadObjects(design).find(item=>item.id===latest.current.selectedId);
-      if (!selected) { dimensionLabels.forEach(label=>label.style.display="none"); return; }
+      if (!selected) { [...leaders,...dimensionLabels].forEach(label=>label.style.display="none"); return; }
       const r=resolveDraft(selected,cadLevels(design)), angle=selected.rotationDeg*Math.PI/180;
       const footprint=["slab","roof"].includes(selected.kind)&&selected.points?.length?selected.points:undefined,minX=footprint?Math.min(...footprint.map(point=>point.x)):-r.width/2,maxX=footprint?Math.max(...footprint.map(point=>point.x)):r.width/2,minZ=footprint?Math.min(...footprint.map(point=>point.z)):-r.depth/2,maxZ=footprint?Math.max(...footprint.map(point=>point.z)):r.depth/2,cx=(minX+maxX)/2,cz=(minZ+maxZ)/2;const local=[new THREE.Vector3(cx,r.height+.25,minZ),new THREE.Vector3(maxX+.25,r.height/2,cz),new THREE.Vector3(cx,.1,maxZ+.25)];
-      const labels=[`${selected.family?.type==="circular-column"?"Ø":"X"} ${(maxX-minX).toFixed(3)} m`,`H ${r.height.toFixed(3)} m`,`Z ${(maxZ-minZ).toFixed(3)} m`];
-      local.forEach((point,index)=>{point.applyAxisAngle(new THREE.Vector3(0,1,0),angle).add(new THREE.Vector3(selected.x,r.elevation,selected.z));const p=project(point),label=dimensionLabels[index];label.style.display=p.visible&&!(index===2&&selected.family?.type==="circular-column")?"block":"none";label.style.left=`${p.x}px`;label.style.top=`${p.y}px`;label.textContent=labels[index];label.disabled=latest.current.readOnly||Boolean(selected.locked)||!architectureActive();label.setAttribute("aria-label",`${["Width","Height","Depth"][index]} dimension ${(index===0?r.width:index===1?r.height:r.depth).toFixed(3)} metres`);});
+      const circular = selected.family?.type === "circular-column";
+      const values = [maxX-minX, r.height, maxZ-minZ];
+      const units = latest.current.units ?? "m";
+      const anchors = local.map((point,index) => {
+        point.applyAxisAngle(new THREE.Vector3(0,1,0),angle).add(new THREE.Vector3(selected.x,r.elevation,selected.z));
+        const p = project(point), label = dimensionLabels[index];
+        const size = dimension(values[index], units) + " " + units;
+        const text = [circular ? "Ø" : "X","H","Z"][index] + " " + size;
+        label.style.display = p.visible && !(index === 2 && circular) ? "block" : "none";
+        if (label.textContent !== text) {
+          label.textContent = text;
+          label.setAttribute("aria-label", [circular ? "Diameter" : "Width","Height","Depth"][index] + " dimension " + size);
+        }
+        const disabled = latest.current.readOnly || Boolean(selected.locked) || !architectureActive();
+        if (label.disabled !== disabled) label.disabled = disabled;
+        return p;
+      });
+      const boxes = anchors.map((p,i) => ({...p, w:dimensionLabels[i].offsetWidth, h:dimensionLabels[i].offsetHeight}));
+      placeDimensions(boxes, width, height).forEach(({x,y},i) => {
+        const { x:ax, y:ay, w, h } = boxes[i];
+        const line = leaders[i];
+        const dx = x-ax, dy = y-ay;
+        const link = w > 0 && ax>=0 && ax<=width && ay>=0 && ay<=height && (Math.abs(dx)>w/2 || Math.abs(dy)>h/2);
+        line.style.display = link ? "block" : "none";
+        if (link) {
+          line.style.left = ax + "px";
+          line.style.top = ay + "px";
+          line.style.width = Math.hypot(dx,dy) + "px";
+          line.style.transform = "rotate(" + Math.atan2(dy,dx) + "rad)";
+        }
+        dimensionLabels[i].style.left = x + "px";
+        dimensionLabels[i].style.top = y + "px";
+      });
     }
     function applyAppearance(root: THREE.Object3D, ghost: boolean) {
       const settings=latest.current, clipping=settings.sectionElevation===null||settings.sectionElevation===undefined?[]:[clip];
@@ -256,9 +295,9 @@ export function CadViewport(props: Props) {
     renderer.domElement.addEventListener("webglcontextlost",lostContext);renderer.domElement.addEventListener("webglcontextrestored",restoredContext);
     const observer=new ResizeObserver(resize);observer.observe(host);resize();sync();fit();
     const themeObserver=new MutationObserver(()=>sync());themeObserver.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
-    return()=>{stopped=true;controller.current=null;latest.current.onApiReady(null);cancelAnimationFrame(frame);cancelAnimationFrame(previewFrame);observer.disconnect();themeObserver.disconnect();window.removeEventListener("pointerup",up);window.removeEventListener("blur",cancel);window.removeEventListener("keydown",keyDown);controls.removeEventListener("change",redraw);controls.dispose();for(const object of [...scene.children])disposeCadObject(object);renderer.dispose();renderer.domElement.remove();dimensionLabels.forEach(label=>label.remove());};
+    return()=>{stopped=true;controller.current=null;latest.current.onApiReady(null);cancelAnimationFrame(frame);cancelAnimationFrame(previewFrame);observer.disconnect();themeObserver.disconnect();window.removeEventListener("pointerup",up);window.removeEventListener("blur",cancel);window.removeEventListener("keydown",keyDown);controls.removeEventListener("change",redraw);controls.dispose();for(const object of [...scene.children])disposeCadObject(object);renderer.dispose();renderer.domElement.remove();[...leaders,...dimensionLabels].forEach(label=>label.remove());};
   },[]);
-  useEffect(()=>{controller.current?.sync();},[props.design,props.selectedId,props.discipline,props.levelId,props.workingElevation,props.displayMode,props.snapEnabled,props.gridM,props.symmetric,props.readOnly,props.sectionElevation,props.tool,props.activeSystem,props.highlightedIds]);
+  useEffect(()=>{controller.current?.sync();},[props.units,props.design,props.selectedId,props.discipline,props.levelId,props.workingElevation,props.displayMode,props.snapEnabled,props.gridM,props.symmetric,props.readOnly,props.sectionElevation,props.tool,props.activeSystem,props.highlightedIds]);
   useEffect(()=>{controller.current?.api.setProjection(props.projection);},[props.projection]);
   return <div className="cad-viewport" ref={container} style={{position:"absolute",inset:"var(--cad-camera-height, 35px) 0 0",overflow:"hidden"}}>
     <div ref={dimensionOverlay} style={{position:"absolute",inset:0,pointerEvents:"none",zIndex:3}} />
