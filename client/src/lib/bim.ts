@@ -3,6 +3,7 @@ import { resolveDraft, resolveRoomOpening, resolveTowerOpening, parametricIssues
 import { amenityFootprint, towerMeters, undergroundParkingBayLayout } from "./community";
 import { engineeringExchangeProvenance, engineeringProvenanceAscii } from "./exchangeProvenance";
 import { cadFootprintArea, cadLevels } from "./cadModel";
+import { furnitureEnvelope } from "./catalog";
 import { quoteCsvCell } from "./csv";
 
 export interface ExchangeEntity {
@@ -79,10 +80,11 @@ export function buildBimExchange(design: Design): string {
   }
 
   for (const item of design.furniture) {
+    const envelope=furnitureEnvelope(item);
     entities.push(entity(item.id, "FURNISHING", {
       name: item.name,
-      geometry: { kind: "box", xM: item.x / 1000, zM: item.z / 1000, rotationDeg: item.rotationDeg, scale: item.scale },
-      properties: { catalogType: item.type, color: item.color, mount: item.mount ?? "unassigned", mountWall: item.mountWall },
+      geometry: { kind: envelope?"box":"unsized", ...envelope, xM: item.x / 1000, zM: item.z / 1000, rotationDeg: item.rotationDeg, scale: item.scale },
+      properties: { catalogType: item.type, material:item.finish ?? "Unspecified", approximation:envelope?"Catalog bounding envelope":"Unknown product dimensions", color: item.color, mount: item.mount ?? "unassigned", mountWall: item.mountWall },
     }));
   }
   for (const element of design.mep?.elements ?? []) entities.push(mepEntity(element));
@@ -608,8 +610,10 @@ export function buildIfcStep(design: Design): string {
     aggregate(name, building, [id], `building-storey:${key}`);
     return storey;
   };
-  ensureStorey("default", "Coordination level", 0);
-  for (const level of exchangeLevels(design)) ensureStorey(level.id, level.name, level.elevation);
+  const authoredLevels=exchangeLevels(design);
+  for (const level of authoredLevels) ensureStorey(level.id, level.name, level.elevation);
+  const ground=authoredLevels.find(level=>level.elevation===0)?.id;
+  if(!authoredLevels.length) ensureStorey("default", "Coordination level", 0);
 
   const measure = (value: unknown) => Math.max(0, Number(value) || 0);
   const dimensions = (item: ExchangeEntity) => {
@@ -730,7 +734,7 @@ export function buildIfcStep(design: Design): string {
     }
     const geometry = item.geometry ?? {};
     const floor = Number(geometry.floor ?? item.properties?.floor ?? 0);
-    const key = item.levelId || (floor ? `tower-floor-${floor}` : "default");
+    const key = item.levelId || (floor ? `tower-floor-${floor}` : ground ?? "default");
     const storey = storeys.get(key) ?? ensureStorey(key, key === "default" ? "Coordination level" : `Level ${floor}`, floor * measure(design.community?.towers[0]?.floorHeight));
     const type = typedClass(item);
     const x = Number(geometry.xM ?? 0);

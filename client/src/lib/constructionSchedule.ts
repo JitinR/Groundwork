@@ -447,3 +447,15 @@ export function constructionScheduleCsv(report: ConstructionScheduleReport): str
 export function constructionScheduleJson(report: ConstructionScheduleReport): string {
   return JSON.stringify({ schemaVersion: 1, units: { time: "calendar days", cost: "project currency", work: "person calendar-days" }, assumptions: ["Finish-to-start links with zero lag", "Continuous calendar days without holidays", "Fixed durations without resource leveling", "Linear planned-value accrual", "Reported progress and actual cost are a status snapshot"], report }, null, 2);
 }
+
+export function recordScheduleChange(schedule:ConstructionScheduleSettings,report:ConstructionScheduleReport,
+  phases:ConstructionPhase[],reviewedBy:string,reason:string,action:"capture"|"clear",recordedAt:string):ConstructionScheduleSettings{
+  if(!reviewedBy.trim()||!reason.trim()||!Number.isFinite(Date.parse(recordedAt)))throw Error("Dated review and reason required");
+  const before=schedule.baseline;
+  const after=action==="capture"?captureConstructionBaseline(report,recordedAt)??undefined:undefined;
+  if(action==="capture"?!after:!before)throw Error("Invalid baseline change");
+  const total=(baseline?:ConstructionScheduleBaseline)=>baseline?.entries.reduce((sum,row)=>sum+row.costEstimate,0)??0;
+  const event={recordedAt,reviewedBy:reviewedBy.trim(),reason:reason.trim(),action,before,after,phases,
+    costChange:before&&after?total(after)-total(before):0};
+  return {...schedule,baseline:after,changeLog:[...schedule.changeLog??[],structuredClone(event)]};
+}

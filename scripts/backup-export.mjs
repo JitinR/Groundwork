@@ -78,13 +78,13 @@ export async function exportBackup(env = process.env) {
     await client.connect(); connected = true;
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await verifyExportPrivileges(client);
-    const { rows: [snapshot] } = await client.query('SELECT pg_export_snapshot() AS id, current_setting(\'server_version\') AS version');
+    const { rows: [snapshot] } = await client.query('SELECT pg_export_snapshot() AS id, transaction_timestamp() AS snapshot_at, current_setting(\'server_version\') AS version');
     const manifest = await fingerprint(client);
     // pg_dump and fingerprints observe the same read-only database snapshot.
     // Plaintext exists in bounded memory only; only authenticated ciphertext is written.
     const archive = await runTool('pg_dump', ['--format=custom', '--schema=groundwork', '--strict-names', '--no-owner', '--no-acl', '--enable-row-security', '--inserts', `--snapshot=${snapshot.id}`], pgEnv);
     if (archive.subarray(0, 5).toString() !== 'PGDMP') throw new Error('PostgreSQL archive header missing');
-    const metadata = { format: 1, schema: 'groundwork', createdAt: new Date().toISOString(), serverVersion: snapshot.version, archiveSha256: sha256(archive), ...manifest };
+    const metadata = { format: 1, schema: 'groundwork', snapshotAt: snapshot.snapshot_at.toISOString(), createdAt: new Date().toISOString(), serverVersion: snapshot.version, archiveSha256: sha256(archive), ...manifest };
     await writeFile(file, seal(archive, key), { flag: 'wx', mode: 0o600 });
     try { await writeFile(`${file}.manifest.gwb`, seal(Buffer.from(JSON.stringify(metadata)), key), { flag: 'wx', mode: 0o600 }); }
     catch (error) { await rm(file, { force: true }); throw error; }

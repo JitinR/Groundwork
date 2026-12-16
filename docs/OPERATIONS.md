@@ -19,12 +19,12 @@ and manual [run 39959697259](https://github.com/JitinR/Groundwork/actions/runs/3
 succeeded on 23 October 2026. These historical runs do not replace current
 freshness checks or prove inbox delivery during an outage.
 
-The approved private recovery repository `jitinraavi/Groundwork-recovery` has an
-active schedule with separate backup encryption and restricted database
-credentials. A 6 November 2026 recovery run verified a read-only production
-export, authenticated restore into disposable PostgreSQL, private encrypted
-artifact retention and the durable application recovery record. Check current
-archive and restore evidence in the private workflow.
+The 6 November 2026 record refers to an earlier private recovery repository
+and service configuration. Its current schedule, credentials and archive
+coverage for Groundwork Live have not been verified. As of 16 December 2026
+the new private recovery destination is empty of live records. The owner has
+deferred production export. Treat recovery as unverified until a current,
+authorized restore and application reopen are documented.
 No live database export, restore or SMTP send is part of the ordinary test suite.
 
 Maintain timestamps and workflow URLs for the latest probe, uploaded archive and
@@ -122,12 +122,11 @@ the optional GitHub backup evidence check is enabled.
 `operations-backup.yml` is opt-in, runs only on the default branch of a **private**
 repository, and schedules a daily export at 02:41 UTC.
 
-The approved private recovery copy uses `RECOVERY_ENABLED` as its activation gate
-and `SOURCE_COMMIT` to identify reviewed tooling. Before each backup it resolves
+The historical private recovery design used `RECOVERY_ENABLED` as its activation gate
+and `SOURCE_COMMIT` to identify reviewed tooling. Before each backup that design resolves
 the current source main commit and requires its successful exact-commit CI. It
 also checks backup freshness hourly and reports accepted successful archive/restore
-evidence to the protected application operations endpoint. Activate that copy
-only after a successful first real archive/restore and artifact verification. The
+evidence to the protected application operations endpoint. Do not infer activation from this design or from archived workflow results. The
 generic checked-in workflow's configuration is listed below; it remains inactive
 in the public source repository.
 
@@ -252,3 +251,25 @@ Sources: [Supabase backups](https://supabase.com/docs/guides/platform/backups),
 [pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html),
 [artifact access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts),
 [GitHub workflow security](https://docs.github.com/en/actions/reference/security/secure-use).
+
+## Isolated archive verification
+
+The dedicated private recovery destination has no production data connection.
+Keep both `OPS_BACKUP_ENABLED` and `OPS_REHEARSAL_ENABLED` unset until the data
+owner authorizes export, retention, restore location and key custody. Do not
+copy live data to the public application repository. The private workflow needs
+the reviewed scripts and its own configuration before it can run.
+
+On an authorized private run the rehearsal downloads only the encrypted pair
+from the same run into a separate runner. It requires an empty loopback database,
+an explicit target allowlist, the separate archive key and no application keys.
+The database check rejects an inconsistent snapshot, a snapshot older than 24
+hours or a restore longer than four hours. Treat the 26-hour archive freshness
+alarm as a separate control. Keep the recovery summary private.
+
+Before declaring recovery proven, compare the latest acknowledged edit before
+the simulated incident with the recovered revision. Measure through service
+reopen, review permissions and compare artifact hashes with the issue record.
+Obtain owner sign-off and record the total elapsed time, data loss interval,
+exceptions, teardown and next monthly drill. A database timer cannot certify
+the time to restore application access.

@@ -28,7 +28,7 @@
     "test:postgres-flow": "node --disable-warning=ExperimentalWarning --import tsx scripts/postgres-integration-check.cjs",
     "test:review-browser": "node --disable-warning=ExperimentalWarning --import tsx scripts/review-browser-check.mjs",
     "test:native-worker:postgres": "node scripts/test-native-worker-postgres.mjs",
-    "test:operations": "node --test scripts/operational-tools.test.mjs scripts/backup-tools.test.mjs scripts/release-readiness.test.mjs scripts/deploy-after-ci.test.mjs",
+    "test:operations": "node --test scripts/operational-tools.test.mjs scripts/operational-window.test.mjs scripts/backup-tools.test.mjs scripts/release-readiness.test.mjs scripts/deploy-after-ci.test.mjs",
     "ops:health": "node scripts/operational-health.mjs",
     "ops:performance": "node scripts/operational-performance.mjs",
     "backup:export": "node scripts/backup-export.mjs",

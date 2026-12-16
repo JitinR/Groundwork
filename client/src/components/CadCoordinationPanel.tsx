@@ -1,3 +1,4 @@
+import { recordAction, type ReviewAction } from "../lib/coordinationReview";
 import { coordinationGroups } from "../lib/coordinationGroups";
 import { useMemo, useEffect, useRef, useState } from "react";
 import type { CadAnalysisRecord, Design } from "../types";
@@ -14,7 +15,8 @@ const descriptions = {
   "coplanar-contact": "Coplanar contact",
 };
 
-function Findings({ report, labels, onFocus }: {
+function Findings({ report, labels, onFocus, review }: {
+  review: (key:string,kind:string)=>React.ReactNode;
   report: MeshClashReport;
   labels: Map<string, string>;
   onFocus: (ids: string[]) => void;
@@ -38,6 +40,7 @@ function Findings({ report, labels, onFocus }: {
           {ids.map(id => labels.get(id) ?? id.slice(0,8)).join(" / ")}
           <small>Highlight pair →</small>
         </button>
+        {review(key,kind)}
         <details>
           <summary>{findings.length} mesh {findings.length === 1 ? "result" : "results"}</summary>
           <ol>{findings.map((item, index) => <li key={index}>
@@ -50,8 +53,8 @@ function Findings({ report, labels, onFocus }: {
   </>;
 }
 
-interface Props { design: Design; readOnly: boolean; onRecord: (record: CadAnalysisRecord) => void; onFocus: (ids: string[]) => void; }
-export function CadCoordinationPanel({ design, readOnly, onRecord, onFocus }: Props) {
+interface Props { onReview: (next:Design)=>void; design: Design; readOnly: boolean; onRecord: (record: CadAnalysisRecord) => void; onFocus: (ids: string[]) => void; }
+export function CadCoordinationPanel({ design, readOnly, onRecord, onFocus, onReview }: Props) {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const worker = useRef<Worker | null>(null), timeout = useRef<ReturnType<typeof setTimeout>>(undefined);
   const latest = useRef(design); latest.current = design;
@@ -82,6 +85,27 @@ export function CadCoordinationPanel({ design, readOnly, onRecord, onFocus }: Pr
   };
   return <section className="cad-group"><div className="cad-section-title"><h3>Physical mesh check</h3><span className={`cad-validity ${record?.status ?? "incomplete"}`}>{record?.status === "needs-recalculation" ? "Needs recalculation" : record?.status ?? "Not run"}</span></div><p className="cad-muted">Uses the existing mesh solver with the same authored geometry as the viewport and GLB. Hidden elements remain in the check. Context geometry and clearance volumes are excluded.</p><button className="cad-button cad-primary" disabled={readOnly || busy} onClick={run}>{busy ? "Checking mesh geometry…" : "Check physical intersections"}</button>{busy && <button className="cad-button" onClick={stop}>Cancel check</button>}
     {error && <p className="cad-issue" role="alert">{error}</p>}
-    {report && <><p className="cad-muted">Model r{record?.sourceRevision} · {report.complete ? "Complete within scope" : "Partial report — review limits"} · {report.triangleTests} triangle tests</p>{report.warnings.map((warning, index) => <p key={index} className="cad-muted">{warning}</p>)}<Findings report={report} labels={labels} onFocus={onFocus} /></>}
+    {report && <><p className="cad-muted">Model r{record?.sourceRevision} · {report.complete ? "Complete within scope" : "Partial report — review limits"} · {report.triangleTests} triangle tests</p>{report.warnings.map((warning, index) => <p key={index} className="cad-muted">{warning}</p>)}<Findings review={(key,kind)=><details>
+        <summary>Dispositions · {design.cad?.reviewActions?.filter(a=>a.pair===key).length??0}</summary>
+        <form className="grid gap-2" onSubmit={event=>{
+          event.preventDefault();const data=new FormData(event.currentTarget);
+          try{
+            onReview(recordAction(design,{pair:key,revision:record!.sourceRevision,
+              owner:String(data.get("owner")),discipline:String(data.get("discipline")),basis:String(data.get("basis")),
+              evidence:String(data.get("evidence")),status:data.get("status") as ReviewAction["status"]}));
+            setError("");
+          }catch(e){setError(String(e));}
+        }}>
+          <fieldset disabled={readOnly||busy||record?.status!=="current"||record.sourceRevision!==design.cad?.revision}>
+          {["owner","discipline","basis","evidence"].map(item=><label className="cad-field" key={item}>{item}<input name={item} maxLength={300} required={item!=="evidence"}/></label>)}
+          <select aria-label="Disposition" name="status"><option>assigned</option><option>resolution proposed</option>{kind==="coplanar-contact"&&<option>contact reviewed</option>}</select>
+          <button className="cad-button" type="submit">Record disposition</button></fieldset>
+        </form></details>} report={report} labels={labels} onFocus={onFocus} /></>}
+    {!!design.cad?.reviewActions?.length && <details><summary>Coordination history ({design.cad.reviewActions.length})</summary>
+      <p>Independent discipline approval remains required.</p>
+      {design.cad.reviewActions.slice().reverse().map((item,i)=><article className="cad-finding" key={i}>
+        <strong>r{item.revision} · {item.revision===design.cad?.revision?item.status:"Recheck after revision"}</strong>
+        <p>{item.discipline} · {item.owner} · {item.at}</p><p>{item.pair}</p><p>{item.basis}</p><p>{item.evidence}</p>
+      </article>)}</details>}
   </section>;
 }

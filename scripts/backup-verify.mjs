@@ -33,7 +33,7 @@ export async function verifyBackup(file, env = process.env) {
     const actual = await fingerprint(client);
     await client.query('COMMIT');
     if (!isDeepStrictEqual(actual.tables, manifest.tables) || !isDeepStrictEqual(actual.migrations, manifest.migrations)) throw new Error('Restored row counts, row fingerprints or migration versions differ');
-    return { ok: true, authenticated: true, restored: true, tables: actual.tables.length, createdAt: manifest.createdAt };
+    return { ok: true, authenticated: true, restored: true, tables: actual.tables.length, snapshotAt: manifest.snapshotAt, createdAt: manifest.createdAt };
   } finally { await client.end(); }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

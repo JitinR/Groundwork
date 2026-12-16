@@ -90,6 +90,11 @@ export interface ConstructionScheduleSettings {
   /** YYYY-MM-DD. Durations and offsets use calendar days, including weekends. */
   startDate?: string;
   baseline?: ConstructionScheduleBaseline;
+  changeLog?: Array<{
+    recordedAt:string; reviewedBy:string; reason:string; action:"capture"|"clear";
+    before?:ConstructionScheduleBaseline; after?:ConstructionScheduleBaseline;
+    phases:ConstructionPhase[]; costChange:number;
+  }>;
 }
 
 export interface CameraWaypoint {
@@ -1016,6 +1021,7 @@ export interface CivilSettings {
 }
 
 export interface CommunityDesign {
+  quantityBasis?: "allowances" | "authored";
   version: 1;
   branch: BuildingBranch;
   residentialStyle?: ResidentialStyle;
@@ -1080,6 +1086,8 @@ export interface CadAnalysisRecord {
 export interface CadWorkspaceState {
   /** The authored CAD walls and slab replace the nominal room envelope in exchanges. */
   authoredRoomShell?: boolean;
+  reviewActions?: import("./lib/coordinationReview").ReviewAction[];
+  roomIntent?: {basis:"clear"|"outside";widthMm:number;depthMm:number;thicknessMm:number;wallIds:string[]};
   version: 1;
   revision: number;
   levels?: BuildingLevel[];

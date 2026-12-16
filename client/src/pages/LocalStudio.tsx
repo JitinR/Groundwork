@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { RoomCheck } from "../components/RoomCheck";
+import { RecoveryControl } from "../components/RecoveryControl";
 import { CadWorkspace } from "../components/CadWorkspace";
 import { useToast } from "../components/Toast";
 import { Button, Input, Modal } from "../components/ui";
@@ -7,9 +9,12 @@ import { cadObjects } from "../lib/cadModel";
 import type { Design } from "../types";
 import "../components/workspace.css";
 
-const browserStore = () => window.localStorage;
+import { clearGuestDrawing, privacyRequest, temporaryStore } from "../lib/guestPrivacy";
+import { download as downloadRequest } from "../lib/download";
 
 export default function LocalStudio() {
+  const [temporary]=useState(()=>new URLSearchParams(location.search).get("device")==="shared" ? temporaryStore() : null);
+  const browserStore=()=>temporary ?? window.localStorage;
   const [initial] = useState(() => openDrawing(browserStore));
   const [design, setDesign] = useState(initial.design);
   const [saved, setSaved] = useState(initial.stored !== null);
@@ -35,6 +40,7 @@ export default function LocalStudio() {
   }
   useEffect(() => {
     function storageChanged(event: StorageEvent) {
+      if(temporary) return;
       if (event.key === drawingKey || event.key === null) {
         setChanged(true);
         setSaved(false);
@@ -46,14 +52,14 @@ export default function LocalStudio() {
   }, [open]);
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !(temporary && saved)) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = true;
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  }, [dirty, temporary, saved]);
 
   useEffect(() => {
     if (!recovery || !dirty) return;
@@ -107,7 +113,8 @@ export default function LocalStudio() {
       if (current.current === snapshot) {
         setSaved(true);
         setDirty(false);
-        toast.push({ title: "Saved in this browser", description: "To copy this drawing to your account, choose My projects → New project → Use browser drawing.", tone: "success" });
+        if(temporary) toast.push({title:"Temporary copy held in this tab",description:"Download before leaving.",tone:"info"});
+        else toast.push({ title: "Saved in this browser", description: "To copy this drawing to your account, choose My projects → New project → Use browser drawing.", tone: "success" });
       }
     } catch {
       setProblem("Save failed. Export your drawing or free browser storage before leaving.");
@@ -155,42 +162,58 @@ export default function LocalStudio() {
     edit(next);
     setGeneration(n => n + 1);
     setOpen(false);
-    toast.push({ title: "Version opened as a draft", description: "Save locally to replace the working drawing.", tone: "info" });
+    toast.push({ title: "Version opened as a draft", description: temporary ? "Download before leaving this tab." : "Save locally to replace the working drawing.", tone: "info" });
   }
 
   const notice = changed ? "Another tab changed the working drawing. Save your work as a named version, then reload this tab to compare." : "";
   return <main className="local-studio">
     {!open && (notice || problem || recoveryError) && <p role="alert">{notice} {problem} {recoveryError}</p>}
     <CadWorkspace
+      temporary={!!temporary}
       key={generation}
       design={design}
       onChange={edit}
-      projectName="Local drawing"
+      projectName={temporary ? "Temporary drawing · download before leaving" : "Local drawing"}
       readOnly={false}
       saving={saving}
       saved={saved}
       remoteRevision={null}
       onSave={save}
       projectControls={<>
-        <button className="cad-button" onClick={() => { refresh(); setOpen(true); }}>Versions</button>
+        <button className="cad-button" aria-haspopup="dialog" onClick={() => { refresh(); setOpen(true); }}>Versions</button>
+        <RoomCheck design={design} replace={dirty || saving || changed ? undefined : copy=>{edit(copy);setGeneration(n=>n+1);}}/><RecoveryControl design={design} blocked={dirty || saving || changed} restore={copy=>{edit(copy);setGeneration(n=>n+1);}}/>
         <a className="cad-button" href="/">Home</a>
         <a className="cad-button" href="/dashboard">My projects</a>
       </>}
     />
     <Modal open={open} onClose={() => { if (!packaging) setOpen(false); }} title="Drawing versions">
       <div className="space-y-4 text-sm">
-        <p>Keep options in this browser. Anyone using this browser profile can open them. Clearing site data removes them.</p>
+        {temporary ? <p role="alert">Shared device. Drawings and versions exist in memory until you reload or leave. Download before closing.</p> : <>
+          <p>Anyone using this browser profile can open these drawings. Clearing site data removes them.</p>
+          <a href="?device=shared" className="underline">Start a blank shared-device session</a>
+        </>}
+        <p>{previous.current ? "One saved drawing" : "No saved drawing"} · {library.versions.length} versions · {library.skipped} unreadable. Downloads and account copies are separate.</p>
+        <Button disabled={dirty || changed || saving || !previous.current} onClick={async()=>{
+          if(!confirm("Remove the saved guest drawing only? Named versions and downloads remain."))return;
+          try{await clearGuestDrawing(browserStore(),previous.current,dirty,navigator.locks);
+            previous.current=null;setRecovery(null);setSaved(false);setProblem("Saved copy removed. The current tab still contains the drawing. Close it before handover.");}
+          catch(error){setProblem(String(error));}
+        }}>Remove saved guest drawing</Button>
+        <details><summary>Account deletion request</summary>
+          <p>Download a request with a unique reference and send it privately to your service administrator. No request is sent here. Export pending edits before removing account copies at sign-out.</p>
+          <Button onClick={()=>downloadRequest("privacy-request.json",JSON.stringify(privacyRequest(),null,2),"application/json")}>Prepare deletion request</Button>
+        </details>
         {(notice || problem || recoveryError) && <p role="alert">{notice} {problem} {recoveryError}</p>}
         <label className="flex gap-2 items-start">
           <input type="checkbox" checked={!!recovery} onChange={event => {
             setRecoveryError("");
             setRecovery(event.target.checked ? recoverySlot() : null);
           }} />
-          <span><strong>Automatic recovery for this tab</strong><br />After an edit pauses, keep one rolling copy in Versions. Save locally still updates the main drawing. Enabling a new session starts a separate copy.</span>
+          <span><strong>Automatic recovery for this tab</strong><br />After an edit pauses, keep one rolling copy in Versions. {temporary ? "All copies disappear on reload." : "Save locally still updates the main drawing. Enabling a new session starts a separate copy."}</span>
         </label>
         <form className="flex items-end gap-2 flex-wrap" onSubmit={event => {
           event.preventDefault();
-          if (capture(name)) toast.push({ title: "Version saved in this browser", tone: "success" });
+          if (capture(name)) toast.push({ title: temporary ? "Temporary version kept until reload" : "Version saved in this browser", tone: "success" });
         }}>
           <Input label="Version name" value={name} placeholder="Option A" maxLength={60} required onChange={e => setName(e.target.value)} />
           <Button type="submit" disabled={!name.trim()}>Keep version</Button>

@@ -4,7 +4,7 @@ import { readDrawing } from "./localDrawing";
 // Transfer a single drawing. Session state, version history and account details
 // are outside this format. The server still validates the complete design.
 const format = "groundwork-room-v1";
-const maxBytes = 3_000_000;
+import { transferLimit as maxBytes } from "./designLimits";
 const encoder = new TextEncoder();
 
 async function digest(data: string) {

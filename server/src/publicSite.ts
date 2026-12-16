@@ -28,7 +28,7 @@ export function mountPublicSite(app: express.Express, clientDist: string): boole
         && !/^\/(?:editor|share)\/[^/]+\/?$/.test(pathname));
     if (!studio && asset) { next(); return; }
     response.setHeader("Cache-Control", "no-cache, max-age=0, must-revalidate");
-    response.sendFile(path.join(clientDist, studio ? "studio.html" : "index.html"), { cacheControl: false });
+    response.sendFile(studio ? "studio.html" : "index.html", { root: clientDist, cacheControl: false });
   });
   return true;
 }

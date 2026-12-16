@@ -1271,7 +1271,15 @@ export function CommunityEditor({ branch, community, onChange, readOnly = false,
   const takeoffPanel = (
     <Section title="Material takeoff & notes">
       <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3">
-        <p className="gw-kicker text-emerald-300">BOQ ready</p>
+        <p className="gw-kicker text-emerald-300">Planning BOQ · QS review required</p>
+        <label>Concrete scope
+          <select className="block bg-slate-900 text-white p-2" value={c.quantityBasis ?? (!c.towers.length && c.parking.mode!=="underground"?"authored":"allowances")} onChange={event=>commitDesign({...c,quantityBasis:event.target.value==="authored"?"authored":"allowances"})}>
+            <option value="allowances">Provisional allowances only</option>
+            <option value="authored">Authored concrete only</option>
+          </select>
+        </label>
+        <p className="text-xs">Select one complete structural scope. Authored quantities exclude all allowances including foundations. Check missing and unsupported elements before pricing.</p>
+        <p className="text-xs">{takeoff.items.find(i=>i.key==="drafted-structural")?.basis}</p>
         <p className="mt-1 text-xs leading-relaxed text-slate-400">Review the planning quantities below, then download the CSV for estimating or share the project brief with your team.</p>
       </div>
       <div className="grid grid-cols-2 gap-2">

@@ -31,6 +31,7 @@ jobs:
           OPS_HEALTH_ORIGIN: ${{ vars.OPS_HEALTH_ORIGIN }}
           OPS_HEALTH_ALLOWED_ORIGINS: ${{ vars.OPS_HEALTH_ALLOWED_ORIGINS }}
           OPS_SEND_ALERTS: '1'
+          OPS_DEPUTY_TO: ${{ vars.OPS_DEPUTY_TO }}
           OPS_ALERT_TO: ${{ vars.OPS_ALERT_TO }}
           MAIL_HOST: ${{ secrets.OPS_MAIL_HOST }}
           MAIL_PORT: ${{ vars.OPS_MAIL_PORT }}
@@ -49,6 +50,7 @@ jobs:
           OPS_HEALTH_ORIGIN: ${{ vars.OPS_HEALTH_ORIGIN }}
           OPS_HEALTH_ALLOWED_ORIGINS: ${{ vars.OPS_HEALTH_ALLOWED_ORIGINS }}
           OPS_SEND_ALERTS: ${{ steps.probe.outcome == 'success' && '1' || '0' }}
+          OPS_DEPUTY_TO: ${{ vars.OPS_DEPUTY_TO }}
           OPS_ALERT_TO: ${{ vars.OPS_ALERT_TO }}
           MAIL_HOST: ${{ secrets.OPS_MAIL_HOST }}
           MAIL_PORT: ${{ vars.OPS_MAIL_PORT }}
