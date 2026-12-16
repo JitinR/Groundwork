@@ -27,6 +27,7 @@ export const PROJECT_TYPE_LABELS: Record<ProjectType, string> = {
 };
 
 export interface User {
+  trial?: boolean;
   id: string;
   email: string;
   username?: string | null;

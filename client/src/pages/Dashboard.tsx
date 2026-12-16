@@ -66,7 +66,7 @@ export function Dashboard() {
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
     setLoading(true);
-    const results = await Promise.allSettled([getAuditStats(), getPlans(), listProjects()]);
+    const results = await Promise.allSettled([getAuditStats(), user?.trial ? null : getPlans(), listProjects()]);
     if (generation !== loadGeneration.current) return;
     const [audit, billing, library] = results;
     if (audit.status === "fulfilled") setStats(audit.value);
@@ -75,7 +75,7 @@ export function Dashboard() {
     const failed = results.filter((result) => result.status === "rejected");
     setLoadError(failed.map((result) => result.status === "rejected" && result.reason instanceof Error ? result.reason.message : "A part of your workspace could not be loaded.").join(" "));
     setLoading(false);
-  }, []);
+  }, [user?.trial]);
 
   useEffect(() => { void load(); return () => { loadGeneration.current += 1; }; }, [load]);
 
@@ -172,6 +172,7 @@ export function Dashboard() {
     <div className="studio-dashboard">
       <div className="studio-page-heading"><div><p className="gw-kicker">YOUR DESIGN STUDIO</p><h1>Workspace overview<span>.</span></h1><p>Welcome back{displayName ? `, ${displayName}` : ""}. Let's make room for your next idea.</p></div><Button onClick={() => setShowNew(true)}><Icon path="M12 5v14M5 12h14" />New project</Button></div>
       <section className="studio-welcome" aria-labelledby="studio-welcome-title"><div className="studio-welcome-copy"><span className="studio-eyebrow"><span /> FROM FIRST IDEA TO FINAL FORM</span><h2 id="studio-welcome-title">Great spaces start<br />with a little imagination.</h2><p>Bring your designs to life. Create, explore and refine your world in one connected workspace.</p><div className="studio-welcome-actions"><Button onClick={() => setShowNew(true)}>Start a new project<Icon path="M5 12h14m-5-5 5 5-5 5" /></Button><Link to="/geometry">Explore your tools<Icon path="m9 5 7 7-7 7" /></Link></div></div><div className="studio-welcome-visual"><ArchitecturalScene variant="pavilion" className="studio-welcome-scene" interactive /><span className="studio-scene-caption"><span /> Architectural concept · 3D study</span></div><span className="studio-welcome-coordinate" aria-hidden="true">FORM / SPACE / POSSIBILITY</span></section>
+      {user?.trial && <p className="studio-demo-note">Practice account · Payments are disabled. <Link className="underline" to="/trial">Choose a study</Link></p>}
       {loadError && <div className="studio-load-error" role="alert"><Icon path="M12 8v5m0 3h.01M12 3 2 21h20z" /><div><strong>Some workspace information is unavailable</strong><p>{loadError}</p></div><Button variant="secondary" size="sm" loading={loading} onClick={() => void load()}>Retry</Button></div>}
       <section className="studio-stat-grid" aria-label="Workspace statistics" aria-busy={loading}><StatCard label="Total projects" value={stats?.projectsCount ?? (loading ? "…" : "—")} note="Across your workspace" icon="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z" /><StatCard label="Active sessions" value={stats?.activeSessions ?? (loading ? "…" : "—")} note="Connected to your account" icon="M3 4h18v12H3zm5 16h8m-4-4v4" /><StatCard label="Successful logins" value={stats?.logins24h ?? (loading ? "…" : "—")} note="In the past 24 hours" icon="m5 13 4 4L19 7" /><StatCard label="Failed logins" value={stats?.failedLogins24h ?? (loading ? "…" : "—")} note="In the past 24 hours" icon="M12 3 2 21h20zM12 9v4m0 3h.01" warning={Boolean(stats && stats.failedLogins24h > 0)} /></section>
       <section className="studio-library" aria-labelledby="studio-projects-title"><div className="studio-section-heading"><div><p className="gw-kicker">MAKE SOMETHING MEANINGFUL</p><h2 id="studio-projects-title">Your projects<span className="studio-count">{projects?.length ?? "—"}</span></h2></div>{plans?.plans[0] && user?.plan === "free" && <Link to="/billing" className="studio-upgrade-link">Explore {plans.plans[0].name}<span>{formatMoney(plans.plans[0].price, plans.plans[0].currency)}</span><Icon path="m9 5 7 7-7 7" /></Link>}</div>

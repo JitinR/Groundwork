@@ -121,6 +121,30 @@ try {
       assert.ok(requests.every(r=>["GET","HEAD","OPTIONS"].includes(r.method()) &&
         !r.url().includes(privateNote) && !JSON.stringify(r.headers()).includes(privateNote)));
       await page.keyboard.press("Escape");
+      // Model only the session flag here. The PostgreSQL checks verify the real
+      // server response and the payment-route refusals for both deployments.
+      const meRoute=baseURL+"/api/auth/me";
+      const billingRequests=[];
+      const observeBilling=r=>{if(new URL(r.url()).pathname.startsWith("/api/payments/"))billingRequests.push(r.method())};
+      page.on("request",observeBilling);
+      await page.route(meRoute,async route=>{
+        const response=await route.fetch({maxRedirects:0});
+        const body=await response.json();
+        if(body.user)body.user.trial=true;
+        await route.fulfill({response,json:body});
+      });
+      await page.goto("/dashboard");
+      await page.getByRole("link",{name:"Choose a study",exact:true}).waitFor();
+      assert.equal(await page.locator('a[href="/billing"]').count(),0);
+      await page.goto("/billing");
+      await btn("Open study").waitFor();
+      await page.goto("/billing/checkout/practice");
+      await btn("Open study").waitFor();
+      page.off("request",observeBilling);
+      assert.deepEqual(billingRequests,[]);
+      await page.unroute(meRoute);
+      await page.goto("/dashboard");
+      await page.getByRole("link",{name:"Plan & billing",exact:true}).waitFor();
       const expanded=await roomStudioFlow(page);
       await btn("Sign out").click();
       await page.getByText(/Local studio drawings and versions are separate/).waitFor();
@@ -148,7 +172,7 @@ try {
       await signInToStudio(page,baseURL,room);
       await btn('Create room').waitFor();
       assert.deepEqual(errors,[]);
-      results.push({engine:engine.name(),openMs,requiresLogin:true,otpResume:true,cancelKeptDrawing:true,logoutRetry:true,logout:true,roomResume:true,facilitatedHelp:true,feedbackNoWrites:true,discardConfirmed:true,consent:true,privacy:true,feedback:true,...expanded});
+      results.push({engine:engine.name(),openMs,requiresLogin:true,otpResume:true,cancelKeptDrawing:true,logoutRetry:true,logout:true,roomResume:true,trialBillingHidden:true,ordinaryBillingPreserved:true,facilitatedHelp:true,feedbackNoWrites:true,discardConfirmed:true,consent:true,privacy:true,feedback:true,...expanded});
     } catch(error) {
       console.error((await page.getByRole("dialog").allTextContents()).join(" ").slice(0,220));
       if(process.env.GROUNDWORK_STUDIO_SCREENSHOTS)await page.screenshot({path:join(process.env.GROUNDWORK_STUDIO_SCREENSHOTS,engine.name()+'-fail.png')});

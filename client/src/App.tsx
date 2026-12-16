@@ -87,6 +87,7 @@ function StudioHome() {
 }
 
 export default function App() {
+  const { user } = useAuth();
   const { pathname } = useLocation();
   useEffect(() => {
     const titles: Record<string, string> = { "/": "A place for your ideas", "/login": "Welcome back", "/signup": "Create your studio", "/verify-2fa": "Verify your account", "/auth/complete": "Completing sign in", "/dashboard": "Your studio", "/geometry": "Geometry & rendering", "/engineering": "Engineering", "/exchange": "BIM & civil exchange", "/organizations": "Your team", "/settings": "Settings", "/billing": "Plans & billing", "/audit": "Activity & audit" };
@@ -117,8 +118,8 @@ export default function App() {
         <Route path="/editor/:id" element={<Editor />} />
         <Route path="/audit" element={<Audit />} />
         <Route path="/settings" element={<Settings />} />
-        <Route path="/billing" element={<Billing />} />
-        <Route path="/billing/checkout/:paymentId" element={<Checkout />} />
+        <Route path="/billing" element={user?.trial ? <Navigate to="/trial" replace /> : <Billing />} />
+        <Route path="/billing/checkout/:paymentId" element={user?.trial ? <Navigate to="/trial" replace /> : <Checkout />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
