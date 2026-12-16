@@ -1,3 +1,4 @@
+import { StudioSignOut } from "../components/StudioSignOut";
 import { useEffect, useRef, useState } from "react";
 import { RoomCheck } from "../components/RoomCheck";
 import { RecoveryControl } from "../components/RecoveryControl";
@@ -184,6 +185,7 @@ export default function LocalStudio({trial, guide}: {trial?:Design; guide?:React
       onSave={save}
       projectControls={<>
         {guide}
+        <StudioSignOut mode={trial ? "trial" : temporary ? "temporary" : "local"} disabled={saving || packaging} />
         <button className="cad-button" aria-haspopup="dialog" onClick={() => { refresh(); setOpen(true); }}>Versions</button>
         <RoomCheck design={design}/><RecoveryControl design={design} blocked={dirty || saving || changed} restore={copy=>{edit(copy);setGeneration(n=>n+1);}}/>
         <a className="cad-button" href="/">Home</a>

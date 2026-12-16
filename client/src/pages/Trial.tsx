@@ -1,3 +1,4 @@
+import { StudioSignOut } from "../components/StudioSignOut";
 import {useEffect,useState} from "react";
 import {briefs,study,help,tasks,outcomes,trialReport,type Brief,type Outcome} from "../lib/trial";
 import {download} from "../lib/download";
@@ -31,7 +32,7 @@ function Guide({session,open,setOpen}:{session:Session;open:boolean;setOpen:(val
         <ol><li>Choose a wall in Model explorer and check Length in the inspector.</li>
           <li>Change a dimension or use Furnish. Undo, then redo the change.</li>
           <li>Review the plan and open Storage. Download a recovery file, keep a version and try restoring.</li></ol>
-        <p>Open Trial guide again to find help or record your experience. All drawings and versions disappear on reload.</p>
+        <p>Reopen Trial guide for help or feedback. Download anything you need before leaving. Choose Sign out in the toolbar when finished. Reloading or signing out clears this study.</p>
         <Button onClick={()=>setOpen(false)}>Continue drawing</Button>
         <label>Search help<input type="search" value={query} placeholder="Try furniture or recovery" onChange={e=>search(e.target.value)}/></label>
         {matches.map(([title,body])=><details key={title}><summary>{title}</summary><p>{body}</p></details>)}
@@ -70,7 +71,7 @@ export default function Trial(){
     <Guide session={session} open={open} setOpen={setOpen}/>
   </>;
   return <main className="trial-page">
-    <header><a href="/">groundwork</a><span>Concept studio / Practice session</span></header>
+    <header><a href="/">groundwork</a><span>Practice session</span><StudioSignOut mode="picker" /></header>
     <div className="trial-layout">
       <section><h1>Choose a study</h1><p>Explore a sample plan, make a change and review the result. Your practice drawing stays in this tab.</p>
         <div className="trial-options">{briefs.map((b,i)=><button key={b.id} aria-pressed={brief===b} onClick={()=>select(b)}>

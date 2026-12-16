@@ -5,7 +5,7 @@ import { downloadBlob } from "../lib/download";
 import type { LocalDataChoice } from "../lib/signOutAccount";
 import { Button, Modal } from "./ui";
 
-export function SignOutDialog({ open, onClose, onSignedOut }: { open: boolean; onClose: () => void; onSignedOut: () => void }) {
+export function SignOutDialog({ open, onClose, onSignedOut, notice }: { notice?: string; open: boolean; onClose: () => void; onSignedOut: () => void }) {
   const { user, logout, signingOut, logoutError } = useAuth();
   const [choice, setChoice] = useState<LocalDataChoice>("preserve");
   const [acknowledged, setAcknowledged] = useState(false);
@@ -40,6 +40,7 @@ export function SignOutDialog({ open, onClose, onSignedOut }: { open: boolean; o
     finally { busy.current = false; }
   };
   return <Modal open={open} onClose={() => { if (!blocked && !busy.current) onClose(); }} title="Sign out of Groundwork">
+    {notice && <p className="mb-3 text-sm leading-relaxed text-amber-200">{notice}</p>}
     <p className="text-sm leading-relaxed text-slate-400">Choose what happens to this account’s retained designs, recovery drafts, queued changes and source files on this browser. Saved server projects stay in your account.</p>
     <fieldset disabled={blocked} className="mt-5 space-y-3">
       <legend className="mb-2 text-sm font-semibold text-slate-200">Local account data</legend>

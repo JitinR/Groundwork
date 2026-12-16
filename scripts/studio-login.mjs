@@ -33,11 +33,20 @@ export async function signInToStudio(page, baseURL, target, { email, password, o
   if (otp) await click('Email code');
   await page.getByLabel('Email or username', { exact: true }).fill(email);
   if (otp) {
-    const pending = page.waitForResponse(r => r.url() === baseURL + '/api/auth/otp/request');
+    // Chromium can discard the POST body before response.json() reads it.
+    // Forward the single loopback request unchanged and capture the test mail
+    // adapter's code while the response is still owned by Playwright.
+    let code;
+    await page.route(baseURL + '/api/auth/otp/request', async route => {
+      const response = await route.fetch({ maxRedirects: 0 });
+      if (response.status() === 200) code = (await response.json()).devOtp;
+      await route.fulfill({ response });
+    }, { times: 1 });
     await click('Send me a code');
-    const code = (await (await pending).json()).devOtp;
-    assert.match(code, /^\d{6}$/);
-    await page.getByLabel('6-digit code', { exact: true }).fill(code);
+    const field = page.getByLabel('6-digit code', { exact: true });
+    await field.waitFor();
+    assert.ok(/^\d{6}$/.test(code));
+    await field.fill(code);
     await click('Sign in with code');
   } else {
     await page.locator('input[autocomplete="current-password"]').fill(password);

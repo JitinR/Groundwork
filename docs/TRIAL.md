@@ -2,6 +2,8 @@
 
 Use `/trial` on a protected, verified preview. A facilitator can open a session on an authorized device. Never share the hosting login or the database account. Every participant must sign in with their own Groundwork account, including for temporary drawings and practice. Sign out after each session.
 
+Use **Sign out** on the study picker or in the drawing toolbar. Download any permitted trial files first. Signing out clears the practice drawing, its versions and any unsaved feedback. The account backup does not include these temporary items. If you see an error, keep control of the device and retry. Confirm that reopening `/trial` shows login, then close the temporary browser profile. Handle downloads separately. A normal local studio drawing can remain on the device across sign-ins, so use a clean browser profile for each participant.
+
 ## Before a session
 
 1. Confirm that the preview commit matches the green CI run and the release file. Check `/api/health` for HTTP 200, `ok: true`, `trial: true`, and `billing: false`. Keep the production address out of invitations.
