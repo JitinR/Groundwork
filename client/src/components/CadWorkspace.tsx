@@ -10,6 +10,7 @@ import type { CadViewportApi } from "../editor/CadViewport";
 import { CadIcon } from "./CadIcon";
 import { CAD_SYSTEM_LABELS, type CadSystem } from "../lib/cadNetworks";
 import { CAD_VIEWS, canCreateMeasuredRoomPlan, measuredRoomPlanCommand, systemForDiscipline, workingPlaneElevation, starterFrameCommands } from "../lib/cadWorkspaceContext";
+import { dimension, factor, type Unit } from "../lib/cadDimensions";
 import "./cad-workspace.css";
 
 const DesignExportMenu = lazy(() => import("./DesignExportMenu").then(module => ({ default: module.DesignExportMenu })));
@@ -17,22 +18,34 @@ const CadViewport = lazy(() => import("../editor/CadViewport").then(module => ({
 const CadSystemsPanel = lazy(() => import("./CadSystemsPanel").then(module => ({ default: module.CadSystemsPanel })));
 export type CadDiscipline = "architecture" | "structure" | "electrical" | "plumbing" | "coordination";
 type Tool = "select" | "move" | "rotate" | "resize" | `place:${string}`;
-type Unit = "m" | "mm" | "ft";
+
 const DISCIPLINES: [CadDiscipline, string][] = [["architecture", "Architecture"], ["structure", "Structure / Civil"], ["electrical", "Electrical"], ["plumbing", "Plumbing"], ["coordination", "Coordination"]];
 const LABELS: Record<string, string> = { column: "Column", "circular-column": "Round column", wall: "Wall", beam: "Beam", slab: "Slab", roof: "Roof" };
 const EXPLORER_PAGE_SIZE = 60;
 const CANVAS_TOOLS = new Map<string, Tool>([["v", "select"], ["m", "move"], ["r", "rotate"], ["s", "resize"]]);
-const factor = (unit: Unit) => unit === "mm" ? 1000 : unit === "ft" ? 1 / 0.3048 : 1;
 const editable = (event: KeyboardEvent) => event.target instanceof HTMLElement && (event.target.closest("[role=dialog]") || event.target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName));
 
 function NumberField({ label, value, unit, onCommit, disabled, angle = false }: { label: string; value: number; unit: Unit; onCommit: (n: number) => void; disabled?: boolean; angle?: boolean }) {
   const multiplier = angle ? 1 : factor(unit);
-  const [text, setText] = useState(String(Number((value * multiplier).toFixed(4))));
-  const focused = useRef(false);
+  const [draft, setDraft] = useState<string | null>(null);
   const cancelled = useRef(false);
-  useEffect(() => { if (!focused.current) setText(String(Number((value * multiplier).toFixed(4)))); }, [value, multiplier]);
-  const commit = () => { focused.current = false; if (cancelled.current) { cancelled.current = false; return; } if (text.trim() && Number.isFinite(Number(text))) onCommit(Number(text) / multiplier); else setText(String(Number((value * multiplier).toFixed(4)))); };
-  return <label className="cad-field">{label}<span>{angle ? "°" : unit}</span><input type="number" step="any" aria-label={`${label} ${angle ? "degrees" : unit}`} value={text} disabled={disabled} onFocus={() => { focused.current = true; }} onChange={event => setText(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { cancelled.current = true; setText(String(Number((value * multiplier).toFixed(4)))); focused.current = false; event.currentTarget.blur(); } }} /></label>;
+  const display = angle ? String(Number(value.toFixed(4))) : dimension(value, unit);
+  const commit = () => {
+    setDraft(null);
+    if (cancelled.current) { cancelled.current = false; return; }
+    // A focus/blur or rejected edit must never round the underlying geometry.
+    if (draft?.trim() && Number.isFinite(Number(draft)) && Number(draft) !== Number(display)) {
+      onCommit(Number(draft) / multiplier);
+    }
+  };
+  return <label className="cad-field">{label}<span>{angle ? "°" : unit}</span>
+    <input type="number" step="any" aria-label={`${label} ${angle ? "degrees" : unit}`}
+      value={draft ?? display} disabled={disabled} onChange={event => setDraft(event.target.value)}
+      onBlur={commit} onKeyDown={event => {
+        if (event.key === "Escape") { cancelled.current = true; event.stopPropagation(); }
+        if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
+      }} />
+  </label>;
 }
 
 function FootprintEditor({ object, width, depth, units, disabled, onModify }: { object: DraftElement; width: number; depth: number; units: Unit; disabled: boolean; onModify: (patch: Partial<DraftElement>, label?: string) => void }) {
@@ -45,7 +58,7 @@ function FootprintEditor({ object, width, depth, units, disabled, onModify }: { 
   return <section className="cad-group"><h3>Footprint boundary</h3>{!points?.length ? <button className="cad-button" disabled={disabled} onClick={() => apply([{ x: -width / 2, z: -depth / 2 }, { x: width / 2, z: -depth / 2 }, { x: width / 2, z: depth / 2 }, { x: -width / 2, z: depth / 2 }])}>Enable boundary vertices</button> : <><p className="cad-muted">Purple grips edit vertices in the object's local plane. Invalid or crossing boundaries are rejected. Exact coordinates below retain the object's origin and rotation.</p><details><summary>Exact vertex coordinates</summary>{points.slice(0,64).map((point, index) => <div key={index} className="cad-opening"><strong>Vertex {index + 1}</strong><div className="cad-field-pair">{(["x", "z"] as const).map(axis => <NumberField key={axis} label={`Vertex ${index + 1} ${axis.toUpperCase()}`} value={point[axis]} unit={units} disabled={disabled} onCommit={value => apply(points.map((item, i) => i === index ? { ...item, [axis]: value } : item))} />)}</div><button className="cad-button" disabled={disabled || points.length >= 1024} onClick={() => { const next = points[(index + 1) % points.length]; apply([...points.slice(0,index + 1), { x: (point.x + next.x) / 2, z: (point.z + next.z) / 2 }, ...points.slice(index + 1)]); }}>Insert edge midpoint</button><button className="cad-button" disabled={disabled || points.length <= 3} onClick={() => apply(points.filter((_, i) => i !== index))}>Remove vertex</button></div>)}{points.length > 64 && <p className="cad-muted">First 64 vertices shown; use canvas grips for remaining vertices.</p>}</details></>}</section>;
 }
 
-interface Props { design: Design; onChange: (next: Design) => void; projectName: string; readOnly: boolean; saving: boolean; saved: boolean; savedRevision?: number; remoteRevision: number | null; onSave: () => void; onLegacy: (target?: "drafting") => void; draftingAvailable?: boolean; projectControls?: ReactNode; }
+interface Props { design: Design; onChange: (next: Design) => void; projectName: string; readOnly: boolean; saving: boolean; saved: boolean; savedRevision?: number; remoteRevision: number | null; onSave: () => void; onLegacy?: (target?: "drafting") => void; draftingAvailable?: boolean; projectControls?: ReactNode; }
 export function CadWorkspace({ design, onChange, projectName, readOnly, saving, saved, savedRevision, remoteRevision, onSave, onLegacy, draftingAvailable, projectControls }: Props) {
   const [discipline, setDiscipline] = useState<CadDiscipline>("architecture");
   const [tool, setTool] = useState<Tool>("select");
@@ -60,8 +73,35 @@ export function CadWorkspace({ design, onChange, projectName, readOnly, saving, 
   const [grid, setGrid] = useState(0.1);
   const [symmetric, setSymmetric] = useState(false);
   const [section, setSection] = useState(false);
-  const [leftOpen, setLeftOpen] = useState(() => window.innerWidth >= 1100);
-  const [rightOpen, setRightOpen] = useState(() => window.innerWidth >= 900);
+  const [guided, setGuided] = useState(false);
+  const [leftOpen, showLeft] = useState(() => window.innerWidth >= 1100);
+  const [rightOpen, showRight] = useState(() => window.innerWidth >= 900);
+  const compact = useMemo(() => window.matchMedia("(max-width: 899px)"), []);
+  const inspectorPanel = useRef<HTMLElement>(null);
+  // When the layout changes, close overlays before they can obscure the canvas.
+  useEffect(() => {
+    const adapt = () => {
+      showLeft(!compact.matches && window.innerWidth >= 1100);
+      showRight(!compact.matches);
+    };
+    compact.addEventListener("change", adapt);
+    return () => compact.removeEventListener("change", adapt);
+  }, [compact]);
+  function setLeftOpen(open: boolean) {
+    if (open && compact.matches) showRight(false);
+    showLeft(open);
+  }
+  function setRightOpen(open: boolean) {
+    if (open && compact.matches) showLeft(false);
+    showRight(open);
+  }
+  function inspectObject(id: string) {
+    setSelectedId(id);
+    setInspector("properties");
+    setRightOpen(true);
+    setHighlightedIds([]);
+    if (inspectorPanel.current) inspectorPanel.current.scrollTop = 0;
+  }
   const [objectSearch, setObjectSearch] = useState("");
   const [objectLimits, setObjectLimits] = useState<Record<string, number>>({});
   const [inspector, setInspector] = useState<"properties" | "analysis" | "systems" | "issues">("properties");
@@ -145,10 +185,10 @@ export function CadWorkspace({ design, onChange, projectName, readOnly, saving, 
       else if (ctrl && event.key.toLowerCase() === "d") { event.preventDefault(); duplicate(); }
       else if (ctrl && event.key.toLowerCase() === "s") { event.preventDefault(); onSave(); }
       else if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); remove(); }
-      else if (event.key === "Escape") { viewportApi?.cancelDrag(); setPreview(null); setTool("select"); setStatus("Operation cancelled; Select active."); }
+      else if (event.key === "Escape") { if (compact.matches) { showLeft(false); showRight(false); } viewportApi?.cancelDrag(); setPreview(null); setTool("select"); setStatus("Operation cancelled; Select active."); }
     };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
-  }, [duplicate, onSave, remove, travel, viewportApi]);
+  }, [compact, duplicate, onSave, remove, travel, viewportApi]);
   const handleCanvasShortcut = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
       !(event.target instanceof HTMLCanvasElement) || !event.target.matches(".cad-viewport > canvas")) return;
@@ -176,7 +216,6 @@ export function CadWorkspace({ design, onChange, projectName, readOnly, saving, 
     object.x = point.x; object.z = point.z; object.elevationM = point.y;
     object.family = { ...object.family, levelId: level?.id, instanceParameters: { ...object.family?.instanceParameters, baseOffset: point.y - (level?.elevation ?? 0) } };
     command({ type: "create", object }, `${LABELS[cadKind(object)] ?? object.kind} placed`); setSelectedId(object.id); setTool("select"); setInspector("properties"); setRightOpen(true);
-    if (window.innerWidth < 760) setLeftOpen(false);
   };
   const starter = () => {
     const commands = starterFrameCommands(level, workingElevation);
@@ -221,17 +260,52 @@ export function CadWorkspace({ design, onChange, projectName, readOnly, saving, 
     return result;
   }, [design]);
   const recordAnalysis = (record: CadAnalysisRecord) => command({ type: "record-analysis", record }, "Analysis recorded with source revision and authored basis");
+  function changeDiscipline(id: CadDiscipline) {
+    viewportApi?.cancelDrag(); setPreview(null); setDiscipline(id);
+    setSelectedId(null); setHighlightedIds([]); setNumeric(""); setTool("select");
+    setInspector(id === "electrical" || id === "plumbing" ? "systems" : id === "coordination" ? "issues" : "properties");
+    if (id !== "architecture" && id !== "structure") setRightOpen(true);
+  }
+  function changeView(view: typeof CAD_VIEWS[number][0], label: string) {
+    viewportApi?.cancelDrag(); setPreview(null);
+    setProjection(view === "iso" ? "perspective" : "orthographic");
+    viewportApi?.setView(view);
+    setStatus(`${label} view · ${level?.name ?? "Ground"}`);
+    if (compact.matches) { setLeftOpen(false); setRightOpen(false); }
+  }
   const exportModel = () => download(`${projectName || "groundwork"}-model.json`, JSON.stringify({ format: "groundwork-cad", version: 1, units: "m", sourceRevision: modelRevision, objects, levels, mep: design.community?.mep ?? design.infra?.mep ?? design.mep, networks: design.cadNetworks, analyses: design.cad?.analyses, engineeringBasis: design.engineeringBasis }, null, 2), "application/json");
   return <div className={`cad-workspace ${leftOpen ? "" : "cad-left-closed"} ${rightOpen ? "" : "cad-right-closed"}`} data-tool={tool}>
-    <header className="cad-projectbar"><div className="cad-wordmark"><span aria-hidden="true">▰</span>GROUNDWORK <small>MODEL STUDIO</small></div><span className="cad-project-name" title={projectName}>{projectName}</span><span role="status" aria-live="polite" className={`cad-save-state ${remoteRevision ? "cad-conflict" : ""}`}>{readOnly ? "Read-only" : remoteRevision ? "Remote changes · resolve conflict" : saving ? "Saving…" : saved ? "Saved to project" : "Draft"}</span><div className="cad-project-actions">{projectControls}<button className="cad-button" onClick={() => onLegacy()}>Project modules</button><button className="cad-button" onClick={() => theme.setMode(theme.mode === "light" ? "dark" : "light")} aria-label="Switch workspace theme">◐</button></div><button className="cad-button cad-primary cad-save-action" onClick={onSave} disabled={!writable || saving}>{saving ? "Saving…" : "Save"}</button></header>
-    <nav className="cad-disciplines" aria-label="Active discipline">{DISCIPLINES.map(([id, label]) => <button key={id} aria-pressed={discipline === id} className={discipline === id ? "active" : ""} onClick={() => { viewportApi?.cancelDrag(); setPreview(null); setDiscipline(id); setSelectedId(null); setHighlightedIds([]); setNumeric(""); setTool("select"); setInspector(id === "electrical" || id === "plumbing" ? "systems" : id === "coordination" ? "issues" : "properties"); }}>{label}</button>)}<span>SI model · r{modelRevision}</span></nav>
+    <header className="cad-projectbar"><div className="cad-wordmark"><span aria-hidden="true">▰</span>GROUNDWORK <small>MODEL STUDIO</small></div><span className="cad-project-name" title={projectName}>{projectName}</span><span role="status" aria-live="polite" className={`cad-save-state ${remoteRevision ? "cad-conflict" : ""}`}>{readOnly ? "Read-only" : remoteRevision ? "Remote changes · resolve conflict" : saving ? "Saving…" : saved ? (onLegacy ? "Saved to project" : "Saved in this browser") : "Draft"}</span><div className="cad-project-actions">{projectControls}{onLegacy && <button className="cad-button" onClick={() => onLegacy()}>Project modules</button>}<button className="cad-button" onClick={() => theme.setMode(theme.mode === "light" ? "dark" : "light")} aria-label="Switch workspace theme">◐</button></div><button className="cad-button cad-primary cad-save-action" onClick={onSave} disabled={!writable || saving}>{saving ? "Saving…" : onLegacy ? "Save" : "Save locally"}</button></header>
+    <nav className="cad-disciplines" aria-label="Active discipline">
+      <button className="cad-mode" aria-pressed={guided} onClick={() => {
+        if (!guided) {
+          // Guided mode changes the available tools. Keep the wall and camera the user chose.
+          viewportApi?.cancelDrag();
+          setPreview(null);
+          setTool("select");
+          setNumeric("");
+          setDiscipline("architecture");
+          setHighlightedIds([]);
+          setInspector("properties");
+        }
+        setGuided(!guided);
+        setStatus(guided ? "Full modeling tools" : "Choose an object, edit its dimensions, then save a version.");
+      }}>{guided ? "Full tools" : "Guided mode"}</button>
+      {guided ? <>
+        <button onClick={() => changeView("top", "Plan")}>Plan</button>
+        <button onClick={() => changeView("iso", "3D")}>3D view</button>
+        <button onClick={() => setLeftOpen(true)}>Choose object</button>
+        <button disabled={!selected} onClick={() => selected && inspectObject(selected.id)}>Dimensions</button>
+      </> : DISCIPLINES.map(([id, label]) => <button key={id} aria-pressed={discipline === id} className={discipline === id ? "active" : ""} onClick={() => changeDiscipline(id)}>{label}</button>)}
+      <span>SI model · r{modelRevision}</span>
+    </nav>
     <div className="cad-toolbar" role="toolbar" aria-label="Modeling tools"><div className="cad-tool-group">{([["select", "↖", "Select", "V"], ["move", "✥", "Move", "M"], ["rotate", "↻", "Rotate", "R"], ["resize", "↔", "Resize", "S"]] as const).map(([id, , label, key]) => <button key={id} className={tool === id ? "active" : ""} aria-pressed={tool === id} disabled={id !== "select" && !writable} title={`${label} (${key})`} onClick={() => { viewportApi?.cancelDrag(); setTool(id); }}><CadIcon name={id} />{label}</button>)}</div>
-      {(discipline === "architecture" || discipline === "structure") && <div className="cad-tool-group">{(["column", "circular-column", "wall", "beam", "slab", "roof"] as CadKind[]).map(kind => <button key={kind} disabled={!writable} className={tool === `place:${kind}` ? "active" : ""} onClick={() => { viewportApi?.cancelDrag(); setNumeric(""); setTool(`place:${kind}`); setStatus(`Place ${LABELS[kind]}. Choose a snapped point or use Place at origin, then edit exact coordinates.`); }}><CadIcon name={kind} />{LABELS[kind]}</button>)}{tool.startsWith("place:") && <button className="cad-primary" disabled={!writable} title={`Place at X 0, Z 0, elevation ${workingElevation} m; then edit exact properties`} onClick={() => place({ x: 0, y: workingElevation, z: 0 })}>Place at origin</button>}</div>}
-      <div className="cad-tool-group"><button onClick={() => travel(false)} disabled={!writable || !history.current.past.length} title="Undo Ctrl+Z">↶ Undo</button><button onClick={() => travel(true)} disabled={!writable || !history.current.future.length} title="Redo Ctrl+Shift+Z">↷ Redo</button><button onClick={duplicate} disabled={!writable || !selectedId}>Duplicate</button><button onClick={remove} disabled={!writable || !selectedId}>Delete</button></div><div className="cad-tool-group cad-toolbar-end">{draftingAvailable && <button onClick={() => { viewportApi?.cancelDrag(); onLegacy("drafting"); }}>2D drafting</button>}<Suspense fallback={<span>Loading exports…</span>}><DesignExportMenu design={design} projectName={projectName} savedRevision={savedRevision} onChange={writable ? next => commit(next, "Documentation updated") : undefined} /></Suspense><button onClick={exportModel}>Model JSON</button><button onClick={() => viewportApi?.exportGlb().then(blob => downloadBlob(`${projectName || "groundwork"}.glb`, blob)).catch(() => setStatus("Geometry export failed"))}>GLB</button></div>
+      {(discipline === "architecture" || discipline === "structure") && <div className="cad-tool-group">{((guided ? ["wall", "slab"] : ["column", "circular-column", "wall", "beam", "slab", "roof"]) as CadKind[]).map(kind => <button key={kind} disabled={!writable} className={tool === `place:${kind}` ? "active" : ""} onClick={() => { viewportApi?.cancelDrag(); setNumeric(""); setTool(`place:${kind}`); setStatus(`Place ${LABELS[kind]}. Choose a snapped point or use Place at origin, then edit exact coordinates.`); }}><CadIcon name={kind} />{LABELS[kind]}</button>)}{tool.startsWith("place:") && <button className="cad-primary" disabled={!writable} title={`Place at X 0, Z 0, elevation ${workingElevation} m; then edit exact properties`} onClick={() => place({ x: 0, y: workingElevation, z: 0 })}>Place at origin</button>}</div>}
+      <div className="cad-tool-group"><button onClick={() => travel(false)} disabled={!writable || !history.current.past.length} title="Undo Ctrl+Z">↶ Undo</button><button onClick={() => travel(true)} disabled={!writable || !history.current.future.length} title="Redo Ctrl+Shift+Z">↷ Redo</button><button onClick={duplicate} disabled={!writable || !selectedId}>Duplicate</button><button onClick={remove} disabled={!writable || !selectedId}>Delete</button></div><div className="cad-tool-group cad-toolbar-end">{draftingAvailable && onLegacy && <button onClick={() => { viewportApi?.cancelDrag(); onLegacy("drafting"); }}>2D drafting</button>}<Suspense fallback={<span>Loading exports…</span>}><DesignExportMenu design={design} projectName={projectName} savedRevision={savedRevision} onChange={writable ? next => commit(next, "Documentation updated") : undefined} /></Suspense><button onClick={exportModel}>Model JSON</button><button onClick={() => viewportApi?.exportGlb().then(blob => downloadBlob(`${projectName || "groundwork"}.glb`, blob)).catch(() => setStatus("Geometry export failed"))}>GLB</button></div>
     </div>
     <aside className="cad-explorer" aria-label="Model explorer"><div className="cad-panel-title"><strong>MODEL EXPLORER</strong><button aria-label="Collapse model explorer" onClick={() => setLeftOpen(false)}>‹</button></div><div className="cad-explorer-meta"><span>{objects.length} authored objects</span><span>{levels.length} levels</span></div>
       <div className="cad-group"><div className="cad-section-title"><h3>Levels</h3><button className="cad-inline" onClick={addLevel} disabled={!writable}>+ Level</button></div>{levels.map(item => <button key={item.id} className={`cad-level ${level?.id === item.id ? "active" : ""}`} onClick={() => { viewportApi?.cancelDrag(); setPreview(null); setLevelId(item.id); setPlane(null); }}><span>▱ {item.name}</span><span>{item.elevation.toFixed(2)} m</span></button>)}</div>
-      <div className="cad-group"><h3>Model views</h3><div className="cad-view-list">{CAD_VIEWS.map(([view, label]) => <button className="cad-button" key={view} onClick={() => { viewportApi?.cancelDrag(); setPreview(null); setProjection(view === "iso" ? "perspective" : "orthographic"); viewportApi?.setView(view); setStatus(`${label} view · ${level?.name ?? "Ground"}`); }}>{label}</button>)}</div></div>
+      <div className="cad-group"><h3>Model views</h3><div className="cad-view-list">{CAD_VIEWS.map(([view, label]) => <button className="cad-button" key={view} onClick={() => changeView(view, label)}>{label}</button>)}</div></div>
       {(objects.length > EXPLORER_PAGE_SIZE || objectSearch) && <div className="cad-group">
         <label className="cad-field">Find model object<input type="search" value={objectSearch} placeholder="Name, ID or type" onChange={event => { setObjectSearch(event.target.value); setObjectLimits({}); }} /></label>
         {objectQuery && objectGroups.size === 0 && <p role="status" className="cad-muted">No matching model objects.</p>}
@@ -245,7 +319,7 @@ export function CadWorkspace({ design, onChange, projectName, readOnly, saving, 
         return <div className="cad-tree-category" key={kind}>
           <h3>{label}<span>{list.length}</span></h3>
           {shown.map(item => <div className={`cad-object-row ${selectedId === item.id ? "selected" : ""}`} key={item.id}>
-            <button className="cad-object-select" onClick={() => { setSelectedId(item.id); setInspector("properties"); }}><span className="cad-object-symbol" style={{ color: item.color }}>▢</span><span>{item.label ?? `${label} ${item.id.slice(0, 5)}`}</span></button>
+            <button className="cad-object-select" onClick={() => inspectObject(item.id)}><span className="cad-object-symbol" style={{ color: item.color }}>▢</span><span>{item.label ?? `${label} ${item.id.slice(0, 5)}`}</span></button>
             <button aria-label={`${item.visible === false ? "Show" : "Hide"} ${item.label ?? item.kind}`} disabled={!writable} onClick={() => command({ type: "modify", id: item.id, patch: { visible: item.visible === false } }, "Visibility updated; quantities retained")}>{item.visible === false ? "○" : "◉"}</button>
             <button aria-label={`${item.locked ? "Unlock" : "Lock"} ${item.label ?? item.kind}`} disabled={!writable} onClick={() => command({ type: "modify", id: item.id, patch: { locked: !item.locked } }, "Object lock updated")}>{item.locked ? "▣" : "□"}</button>
           </div>)}
@@ -262,8 +336,15 @@ export function CadWorkspace({ design, onChange, projectName, readOnly, saving, 
       </div>}
       <div className="cad-group cad-takeoff"><h3>Model quantities</h3><dl><dt>Authored elements</dt><dd>{quantities.count}</dd><dt>Net solid volume</dt><dd>{quantities.volume.toFixed(3)} m³</dd><dt>Slab / roof footprint</dt><dd>{quantities.area.toFixed(2)} m²</dd></dl><p className="cad-muted">Includes hidden objects and explicit wall opening deductions. Material build-ups and fabrication quantities require detailed review.</p></div>
     </aside>
-    <main className="cad-canvas-panel" aria-label="CAD modeling workspace" onKeyDown={handleCanvasShortcut}><div className="cad-view-toolbar"><button className="cad-icon-button" onClick={() => { setLeftOpen(!leftOpen); if (!leftOpen && window.innerWidth < 760) setRightOpen(false); }} aria-label="Toggle model explorer">☷</button><select aria-label="Camera projection" value={projection} onChange={e => setProjection(e.target.value as typeof projection)}><option value="perspective">Perspective</option><option value="orthographic">Orthographic</option></select><select aria-label="Viewport display" value={displayMode} onChange={e => setDisplayMode(e.target.value as typeof displayMode)}><option value="edges">Shaded with edges</option><option value="shaded">Shaded</option><option value="wireframe">Wireframe</option></select><button onClick={() => viewportApi?.fit(Boolean(selectedId))}>Fit {selectedId ? "selection" : "model"}</button><button aria-pressed={section} onClick={() => setSection(!section)}>Section {section ? "on" : "off"}</button><label className="cad-plane-elevation">Offset m<input aria-label="Working plane offset metres" type="number" step="0.1" value={Number((workingElevation - (level?.elevation ?? 0)).toFixed(6))} onChange={event => { const value = Number(event.target.value); if (event.target.value.trim() && Number.isFinite(value) && Math.abs(value + (level?.elevation ?? 0)) < 1e6) { viewportApi?.cancelDrag(); setPreview(null); setPlane({ levelId: level?.id ?? "", offset: value }); } }} /></label><span className="cad-view-label">{level?.name ?? "Ground"} · Y {workingElevation.toFixed(2)} m absolute</span><button className="cad-icon-button" aria-label="Focus canvas" title="Hide both side panels and focus the canvas" onClick={() => { setLeftOpen(false); setRightOpen(false); viewportApi?.focus(); }}>Focus</button><button className="cad-icon-button" aria-label="Toggle properties inspector" onClick={() => { setRightOpen(!rightOpen); if (!rightOpen && window.innerWidth < 760) setLeftOpen(false); }}>☷</button></div>
-      <Suspense fallback={<div className="cad-loading">Initializing geometry viewport…</div>}><CadViewport design={active} selectedId={selectedId} onSelect={id => { setSelectedId(id); if (id && window.innerWidth < 760) { setRightOpen(true); setLeftOpen(false); } }} onPreview={next => { setPreview(next); if (!next) setNumeric(""); }} onRequestNumericFocus={requestNumericFocus} onCommit={commit} tool={tool} discipline={discipline} levelId={level?.id} workingElevation={workingElevation} displayMode={displayMode} projection={projection} snapEnabled={snap} gridM={grid} symmetric={symmetric} readOnly={!writable} onStatus={setStatus} onApiReady={setViewportApi} onPlace={place} highlightedIds={highlightedIds} activeSystem={activeSystem} sectionElevation={section ? workingElevation + 1.5 : null} /></Suspense>
+    <main className="cad-canvas-panel" aria-label="CAD modeling workspace" onKeyDown={handleCanvasShortcut}><div className="cad-view-toolbar">
+        <button className="cad-panel-toggle" aria-label="Toggle model explorer" aria-expanded={leftOpen} onClick={() => setLeftOpen(!leftOpen)}>Model</button>
+        <div className="cad-camera-controls"><select aria-label="Camera projection" value={projection} onChange={e => setProjection(e.target.value as typeof projection)}><option value="perspective">Perspective</option><option value="orthographic">Orthographic</option></select><select aria-label="Viewport display" value={displayMode} onChange={e => setDisplayMode(e.target.value as typeof displayMode)}><option value="edges">Shaded with edges</option><option value="shaded">Shaded</option><option value="wireframe">Wireframe</option></select><button onClick={() => viewportApi?.fit(Boolean(selectedId))}>Fit {selectedId ? "selection" : "model"}</button><button aria-pressed={section} onClick={() => setSection(!section)}>Section {section ? "on" : "off"}</button><label className="cad-plane-elevation">Offset m<input aria-label="Working plane offset metres" type="number" step="0.1" value={Number((workingElevation - (level?.elevation ?? 0)).toFixed(6))} onChange={event => { const value = Number(event.target.value); if (event.target.value.trim() && Number.isFinite(value) && Math.abs(value + (level?.elevation ?? 0)) < 1e6) { viewportApi?.cancelDrag(); setPreview(null); setPlane({ levelId: level?.id ?? "", offset: value }); } }} /></label><span className="cad-view-label">{level?.name ?? "Ground"} · Y {workingElevation.toFixed(2)} m absolute</span><button className="cad-icon-button" aria-label="Focus canvas" title="Hide both side panels and focus the canvas" onClick={() => { setLeftOpen(false); setRightOpen(false); viewportApi?.focus(); }}>Focus</button></div>
+        <button className="cad-panel-toggle" aria-label="Toggle properties inspector" aria-expanded={rightOpen} onClick={() => setRightOpen(!rightOpen)}>Properties</button>
+      </div>
+      <Suspense fallback={<div className="cad-loading">Initializing geometry viewport…</div>}><CadViewport units={units} design={active} selectedId={selectedId} onSelect={id => {
+        if (id && compact.matches && tool === "select" && !activeSystem) inspectObject(id);
+        else setSelectedId(id);
+      }} onPreview={next => { setPreview(next); if (!next) setNumeric(""); }} onRequestNumericFocus={requestNumericFocus} onCommit={commit} tool={tool} discipline={discipline} levelId={level?.id} workingElevation={workingElevation} displayMode={displayMode} projection={projection} snapEnabled={snap} gridM={grid} symmetric={symmetric} readOnly={!writable} onStatus={setStatus} onApiReady={setViewportApi} onPlace={place} highlightedIds={highlightedIds} activeSystem={activeSystem} sectionElevation={section ? workingElevation + 1.5 : null} /></Suspense>
       <div className="cad-viewport-note">{selected ? `${LABELS[cadKind(selected)] ?? selected.kind} · ${selected.label ?? selected.id.slice(0, 8)}` : "No object selected"}{selected ? <span>Face grips resize · opposite face fixed</span> : <><span className="cad-mouse-help">Left click select · right drag orbit · middle drag pan · wheel zoom</span><span className="cad-touch-help">Tap select · two fingers pan / pinch zoom · view cube for orientation</span></>}</div>
       {(tool !== "select" || preview) && <div className="cad-dynamic-entry"><label>{tool === "rotate" ? "Rotation °" : "Exact value"} <input ref={attachNumericInput} aria-label="Exact operation measurement" type="number" step="any" value={numeric} placeholder={units} onChange={e => { setNumeric(e.target.value); const value = Number(e.target.value) / (tool === "rotate" ? 1 : factor(units)); if (e.target.value && Number.isFinite(value)) viewportApi?.setDragValue(value); }} onKeyDown={event => {
         if (event.key === "Enter") { viewportApi?.commitDrag(); setNumeric(""); }
@@ -273,7 +354,7 @@ export function CadWorkspace({ design, onChange, projectName, readOnly, saving, 
         viewportApi?.focus();
       }} /></label><span>{tool === "rotate" ? "degrees" : units} · Enter accept · Esc cancel</span></div>}
     </main>
-    <aside className="cad-inspector" aria-label="Contextual inspector"><div className="cad-panel-title"><strong>PROPERTIES & SYSTEMS</strong><button aria-label="Collapse properties" onClick={() => setRightOpen(false)}>›</button></div><nav className="cad-inspector-tabs">{([['properties','Object'],['systems','Systems'],['analysis','Analysis'],['issues',`Issues ${issues.length}`]] as const).map(([id,label]) => <button key={id} className={inspector === id ? "active" : ""} onClick={() => setInspector(id)}>{label}</button>)}</nav>
+    <aside ref={inspectorPanel} className="cad-inspector" aria-label="Contextual inspector"><div className="cad-panel-title"><strong>PROPERTIES & SYSTEMS</strong><button aria-label="Collapse properties" onClick={() => setRightOpen(false)}>›</button></div><nav className="cad-inspector-tabs">{([['properties','Object'],['systems','Systems'],['analysis','Analysis'],['issues',`Issues ${issues.length}`]] as const).map(([id,label]) => <button key={id} className={inspector === id ? "active" : ""} onClick={() => setInspector(id)}>{label}</button>)}</nav>
       {inspector === "properties" && (selected && resolved ? <div className="cad-inspector-content"><div className="cad-object-heading"><span>{LABELS[cadKind(selected)] ?? selected.kind}</span><small>{selected.id}</small></div><label className="cad-field">Object name<input key={`${selected.id}-${selected.label}`} defaultValue={selected.label ?? ""} onBlur={e => { if (e.target.value !== (selected.label ?? "")) modify({ label: e.target.value }); }} disabled={!writable || selected.locked} /></label>
         <div className="cad-group"><h3>Dimensions</h3><label className="cad-check"><input type="checkbox" checked={symmetric} onChange={e => setSymmetric(e.target.checked)} />Symmetric resize about center</label><NumberField label={selected.kind === "wall" ? "Length" : selected.kind === "beam" ? "Span" : cadKind(selected) === "circular-column" ? "Diameter" : "Width"} value={resolved.width} unit={units} onCommit={n => resize("x", n)} disabled={!writable || selected.locked} />{cadKind(selected) !== "circular-column" && <NumberField label={selected.kind === "wall" ? "Thickness" : "Depth"} value={resolved.depth} unit={units} onCommit={n => resize("z", n)} disabled={!writable || selected.locked} />}<NumberField label={["slab", "roof"].includes(selected.kind) ? "Thickness" : "Height"} value={resolved.height} unit={units} onCommit={n => resize("y", n)} disabled={!writable || selected.locked} /></div>
         <div className="cad-group"><h3>Position & orientation</h3><div className="cad-field-pair"><NumberField label="X" value={selected.x} unit={units} onCommit={x => modify({ x })} disabled={!writable || selected.locked} /><NumberField label="Z" value={selected.z} unit={units} onCommit={z => modify({ z })} disabled={!writable || selected.locked} /></div><NumberField label="Base elevation" value={resolved.elevation} unit={units} onCommit={value => modify({ elevationM: value, family: { ...selected.family, instanceParameters: { ...selected.family?.instanceParameters, baseOffset: selected.family?.levelId ? value - (levels.find(item => item.id === selected.family?.levelId)?.elevation ?? 0) : 0 } } })} disabled={!writable || selected.locked} /><NumberField label="Rotation" value={selected.rotationDeg} unit={units} angle onCommit={rotationDeg => modify({ rotationDeg })} disabled={!writable || selected.locked} /><label className="cad-field">Material<input key={`${selected.id}-${selected.material}`} defaultValue={selected.material ?? ""} placeholder="Unassigned" onBlur={e => { if (e.target.value !== (selected.material ?? "")) modify({ material: e.target.value }); }} disabled={!writable || selected.locked} /></label><label className="cad-field">Level<select value={selected.family?.levelId ?? ""} disabled={!writable || selected.locked} onChange={e => modify({ family: { ...selected.family, levelId: e.target.value || undefined } })}><option value="">Unhosted elevation</option>{levels.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div>
@@ -283,7 +364,7 @@ export function CadWorkspace({ design, onChange, projectName, readOnly, saving, 
       {inspector === "analysis" && <CadAnalysisPanel design={design} selected={selected} readOnly={!writable} onRecord={recordAnalysis} />}
       {inspector === "systems" && activeSystem && <Suspense fallback={<p className="cad-muted">Loading system authoring…</p>}><CadSystemsPanel design={design} onCommand={commit} selectedId={selectedId} onSelect={setSelectedId} discipline={discipline} levelId={level?.id} levelName={level?.name} elevation={workingElevation} readOnly={!writable} onTrace={setHighlightedIds} system={activeSystem!} onSystemChange={setPreferredSystem} /></Suspense>}
       {inspector === "systems" && !activeSystem && <div className="cad-group"><h3>Choose a system discipline</h3><p className="cad-muted">Electrical and plumbing authoring use their own tools and compatible connectors. Architecture stays visible as context.</p>{(["electrical", "plumbing", "coordination"] as const).map(id => <button className="cad-button" key={id} onClick={() => { viewportApi?.cancelDrag(); setPreview(null); setSelectedId(null); setHighlightedIds([]); setTool("select"); setDiscipline(id); }}>{DISCIPLINES.find(([key]) => key === id)?.[1]}</button>)}</div>}
-      {inspector === "issues" && <div><CadCoordinationPanel design={design} readOnly={!writable} onRecord={recordAnalysis} onFocus={ids => { setSelectedId(ids[0] ?? null); setHighlightedIds(ids); setTimeout(() => viewportApi?.fit(true), 0); }} /><div className="cad-group"><h3>Approximate envelope review</h3><p className="cad-muted">Envelope warnings are approximate. No structural cuts or penetrations are applied automatically. MEP port and continuity issues are listed under Systems.</p>{issues.length ? issues.map((issue, index) => <button className="cad-issue cad-linked-issue" key={`${issue.id}-${index}`} onClick={() => { setSelectedId(issue.id); setTimeout(() => viewportApi?.fit(true), 0); }}>{issue.text}<small>Focus object →</small></button>) : <p className="cad-muted">No object-envelope warnings in this authored subset.</p>}</div></div>}
+      {inspector === "issues" && <div><CadCoordinationPanel design={design} readOnly={!writable} onRecord={recordAnalysis} onFocus={ids => { setSelectedId(ids[0] ?? null); setHighlightedIds(ids); if (compact.matches) setRightOpen(false); setTimeout(() => viewportApi?.fit(true), 0); }} /><div className="cad-group"><h3>Approximate envelope review</h3><p className="cad-muted">Envelope warnings are approximate. No structural cuts or penetrations are applied automatically. MEP port and continuity issues are listed under Systems.</p>{issues.length ? issues.map((issue, index) => <button className="cad-issue cad-linked-issue" key={`${issue.id}-${index}`} onClick={() => { setSelectedId(issue.id); if (compact.matches) setRightOpen(false); setTimeout(() => viewportApi?.fit(true), 0); }}>{issue.text}<small>Focus object →</small></button>) : <p className="cad-muted">No object-envelope warnings in this authored subset.</p>}</div></div>}
     </aside>
     <footer className="cad-statusbar" data-history-version={historyVersion}><span className="cad-command-state">{tool.startsWith("place:") ? "PLACE" : tool.toUpperCase()}</span><span className="cad-guidance" role="status" aria-live="polite">{status}</span><label><input type="checkbox" checked={snap} onChange={e => setSnap(e.target.checked)} />Snap</label><label>Grid <select aria-label="Snap grid increment metres" value={grid} onChange={e => setGrid(Number(e.target.value))}><option value={.001}>1 mm</option><option value={.01}>10 mm</option><option value={.1}>100 mm</option><option value={.5}>500 mm</option><option value={1}>1 m</option></select></label><label>Units <select aria-label="Display units" value={units} onChange={e => setUnits(e.target.value as Unit)}><option value="m">m</option><option value="mm">mm</option><option value="ft">ft</option></select></label><span>{discipline} · {discipline === "electrical" || discipline === "plumbing" ? (activeSystem ? CAD_SYSTEM_LABELS[activeSystem] : "") + " · " : ""}{level?.name ?? "Ground"}</span></footer>
   </div>;

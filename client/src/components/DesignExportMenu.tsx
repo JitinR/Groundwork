@@ -14,6 +14,7 @@ import { buildIfcStep, inspectGroundworkIfcSources, validateIfcProfile, validate
 import { buildBcfZip } from "../lib/bcf";
 import { technicalGraphicsSettings } from "../lib/technicalGraphics";
 import { engineeringExchangeProvenance } from "../lib/exchangeProvenance";
+import { addLevelPlans, centreSection, missingLevelPlans } from "../lib/levelSheets";
 import { cadLevels, cadObjects } from "../lib/cadModel";
 import { prepareReviewSheetPdf } from "../lib/sheets";
 import { buildDxf, dxfExportScope } from "../lib/dxf";
@@ -41,6 +42,9 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
     catch (error) { return { build: null, warnings: [], errors: [error instanceof Error ? error.message : "The PDF preflight failed."] }; }
   }, [open, design]);
   const docs = documentationFor(design);
+  const planGaps = open && onChange && cadLevels(design).length > 1 ? missingLevelPlans(design, docs) : [];
+  const missingCut = open && onChange && cadObjects(design).length
+    ? docs.views.find(v => v.visible && v.kind === "section" && !v.section) : undefined;
   const compliance = validateDesign(design);
   const dxfScope = useMemo(() => open ? dxfExportScope(design) : undefined, [open, design]);
   const dxfLevel = dxfScope && dxfScope.levels.length > 1 ? dxfScope.levels.find(level => level.id === dxfLevelId && level.objectCount) : undefined;
@@ -60,9 +64,9 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
   const toast = useToast();
   const stem = (projectName || "design").trim().replace(/[^\w-]+/g, "-").toLowerCase() || "design";
   useEffect(() => {
-    if (!open) return;
+    if (!open || !projectId) return;
     return observeCadExportReadiness(getCadExchangeStatus, setCadStatus);
-  }, [open, capabilityAttempt]);
+  }, [open, capabilityAttempt, projectId]);
   const dwgReadiness = dwgExportReadiness(cadStatus);
   const updateDocs = (patch: Partial<typeof docs>) => onChange?.({ ...design, documentation: { ...docs, ...patch } });
   const updateProfile = (profileId: string) => onChange?.({ ...design, compliance: { profileId } });
@@ -157,6 +161,29 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
           </div>
           <p className="mt-2 text-xs text-slate-500">Changes are saved with the design and are used by the PDF sheet set.</p>
         </div>
+        {(planGaps.length > 0 || missingCut) && <section className="mb-4 space-y-3 rounded-xl border border-slate-700 p-3" aria-label="Drawing setup">
+          <h3 className="font-semibold">Drawing setup</h3>
+          {planGaps.length > 0 && <>
+            <p>Levels without a dedicated plan sheet · {planGaps.map(l => l.name).join(", ")}</p>
+            <p className="text-xs">New views use a 1:100 top projection of visible, level-hosted CAD objects. Existing plan views keep their scale. Check sheet fit before issue.</p>
+            <Button size="sm" onClick={() => {
+              try { updateDocs(addLevelPlans(design, docs)); }
+              catch (e) { toast.push({ title: "Could not add plan sheets", description: e instanceof Error ? e.message : "Check level geometry.", tone: "error" }); }
+            }}>Add missing plan sheets</Button>
+          </>}
+          {missingCut && <>
+            <p>{missingCut.name} needs a cut plane. Set a vertical cut through the centre of its visible CAD bounds facing {missingCut.orientation === "custom" ? "north" : missingCut.orientation}, or enter a custom cut below.</p>
+            <Button size="sm" onClick={() => {
+              try {
+                const cut = centreSection(design, missingCut);
+                if (!cut) throw new Error("The centre misses the model. Choose an offset in the section editor.");
+                update<DocumentationView>("views", cut.id, cut);
+              } catch (e) {
+                toast.push({ title: "Choose a manual cut", description: e instanceof Error ? e.message : "Check the view.", tone: "error" });
+              }
+            }}>Set centre section</Button>
+          </>}
+        </section>}
         {open && <DocumentationEditor design={design} docs={docs} stem={stem} add={add} update={update} remove={remove} />}
         <section className="mt-3 rounded-xl border border-slate-700 bg-slate-950/30 p-3">
           <p className="gw-kicker">Technical graphics</p>
@@ -200,12 +227,12 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
           <p className="gw-kicker text-amber-300">Exchange summary</p>
           <p className="mt-1 text-sm leading-relaxed text-slate-300">{projectName || "Untitled project"} exports a 2D drafting projection and a minimal IFC4 coordination model.</p>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">Proxy geometry, section cuts, infrastructure forms, and BOQ quantities are approximate planning outputs. Confirm dimensions in authoring software.</p>
-          <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/40 p-2 text-xs text-slate-400">
+          {projectId && <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/40 p-2 text-xs text-slate-400">
             <p role={cadStatus.status === "error" ? "alert" : "status"} className={dwgReadiness.available ? "text-cyan-300" : "text-amber-300"}>{dwgReadiness.label}</p>
             <p className="mt-1">{dwgReadiness.message}</p>
             {cadStatus.status === "error" && <Button className="mt-2" size="sm" variant="outline" onClick={() => setCapabilityAttempt(value => value + 1)}>Retry DWG availability</Button>}
             {dwgReadiness.available && <p className="mt-1">Configuration permits queuing; this check does not verify a completed conversion or downstream drawing fidelity.</p>}
-           </div>
+           </div>}
            <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/40 p-2 text-xs">
              <div className="flex flex-wrap items-center gap-2"><Badge tone={ifcReport.valid ? "cyan" : "rose"}>{ifcReport.valid ? "Internal IFC checks passed" : "Internal IFC checks blocked"}</Badge><Badge tone={ifcProfile.valid ? "cyan" : "amber"}>{ifcProfile.valid ? "Internal reference preflight passed" : "Internal reference preflight needs work"}</Badge><span className="text-slate-500">{ifcReport.parsedEntities} entities · {ifcReport.guidCount} GUIDs · internal round-trip {ifcReport.normalized ? "stable" : "changed"}</span></div>
              <p className="mt-2 text-slate-400">These are Groundwork's internal checks. Third-party interoperability, complete geometry coverage and construction suitability have not been established by this preflight.</p>
@@ -231,8 +258,10 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
           <Button onClick={() => void exportFile("dxf")}>Download DXF</Button>
           <Button variant="secondary" onClick={() => download(`${stem}-engineering-declaration.json`, JSON.stringify(engineeringExchangeProvenance(design.engineeringBasis), null, 2), "application/json")}>Engineering declaration JSON</Button>
            <Button variant="secondary" disabled={!ifcReport.valid} title={ifcReport.valid ? "" : "Resolve IFC validation errors first"} onClick={() => void exportFile("ifc")}>Download IFC STEP</Button>
+          {projectId && <>
           <Link className="rounded-xl border border-slate-700 p-3 text-center text-sm sm:col-span-2" to={`/exchange${projectId ? `?project=${encodeURIComponent(projectId)}` : ""}`} onClick={() => setOpen(false)}>View DWG availability and jobs</Link>
           <p className="text-xs text-slate-400 sm:col-span-2">Download the current DXF, then submit it in the exchange workbench. LibreDWG conversion preserves the captured source; review the drawing for unsupported entities.</p>
+          </>}
           <Button variant="secondary" onClick={() => void exportBcf()}>Download BCF coordination package</Button>
           <Button variant="outline" onClick={() => download(`${stem}-ifc-validation.json`, JSON.stringify({ scope: "Groundwork internal IFC preflight", thirdPartyInteroperability: "not-verified", constructionSuitability: "not-assessed", roundTrip: ifcReport, profile: ifcProfile }, null, 2), "application/json")}>Download internal IFC check report</Button>
           <p className="text-xs text-slate-500">{ifcReport.sourceRoundTrip?.scope} {ifcReport.sourceRoundTrip?.checkedEntities ?? 0} source entities checked.</p>
@@ -259,8 +288,10 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
               {pdfPreflight.warnings.map(warning => <li key={warning}>{warning}</li>)}
             </ul>}
             <Button className="w-full" disabled={pdfPreflight.errors.length > 0} onClick={exportSheets}>Download review PDF</Button>
+            {projectId && <>
             <Button className="w-full" variant="secondary" loading={packaging} disabled={savedRevision === undefined || pdfPreflight.errors.length > 0} onClick={() => void exportSavedReview()}>Download saved revision package (ZIP)</Button>
             <p className="text-xs text-slate-400">{savedRevision === undefined ? "Save or reload the project to package an exact revision." : `Revision ${savedRevision} · review PDF, layered DXF and file checksums.`}</p>
+            </>}
           </section>}
         </div>
       </Modal>

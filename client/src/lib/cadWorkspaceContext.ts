@@ -76,5 +76,5 @@ export function measuredRoomPlanCommand(design: Design, levelId: string, elevati
     { ...wall("West perimeter wall", innerDepth), x: -(width - wallThickness) / 2, rotationDeg: 90 },
     { ...wall("Interior partition", innerDepth), rotationDeg: 90, openings: opening("door", innerDepth, 0) },
   ];
-  return { type: "batch", expectedRevision: design.cad?.revision ?? 0, commands: objects.map(object => ({ type: "create", object })) };
+  return { type: "batch", authoredRoomShell: true, expectedRevision: design.cad?.revision ?? 0, commands: objects.map(object => ({ type: "create", object })) };
 }

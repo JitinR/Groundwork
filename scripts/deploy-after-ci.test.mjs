@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { approvedDeployHook, deployAfterCi, deploymentFailureDiagnostic, DeploymentDeliveryError, guardVercelBuild, vercelBuildTarget, waitForPreviewCi, PREVIEW_CI_WAIT_MS, PREVIEW_CI_MAX_POLLS, DEPLOY_HOOK_ACK_TIMEOUT_MS, DEPLOYMENT_PROJECT, DEPLOYMENT_REPOSITORY, DEPLOYMENT_REPOSITORY_ID } from './deploy-after-ci.mjs';
+import { verifyLiveRelease, approvedDeployHook, deployAfterCi, deploymentFailureDiagnostic, DeploymentDeliveryError, guardVercelBuild, vercelBuildTarget, waitForPreviewCi, PREVIEW_CI_WAIT_MS, PREVIEW_CI_MAX_POLLS, DEPLOY_HOOK_ACK_TIMEOUT_MS, DEPLOYMENT_PROJECT, DEPLOYMENT_REPOSITORY, DEPLOYMENT_REPOSITORY_ID } from './deploy-after-ci.mjs';
 import { releaseReadiness, requestReleaseJson, requestReleaseEvidence } from './release-readiness.mjs';
 
 const commit = 'a'.repeat(40), otherCommit = 'b'.repeat(40);
@@ -348,7 +348,7 @@ test('preview rejects a stale branch before waiting and rechecks source and requ
   await assert.rejects(waitForPreviewCi(fixture.target, async () => { throw new Error('sensitive-network-details'); }, fixture.options), error => /evidence is unavailable/.test(error.message) && !error.message.includes('sensitive'));
 });
 
-test('deployment workflow uses only completed successful main CI and keeps the hook out of dependency steps', async () => {
+test('deployment workflow uses only completed successful main CI and verifies public deployment without a deploy credential', async () => {
   const workflow = await readFile(new URL('../.github/workflows/deploy-production.yml', import.meta.url), 'utf8');
   assert.match(workflow, /workflow_run:/); assert.match(workflow, /types: \[completed\]/); assert.match(workflow, /branches: \[main\]/);
   assert.match(workflow, /conclusion == 'success'/); assert.match(workflow, /workflow_run\.event == 'push'/);
@@ -356,5 +356,34 @@ test('deployment workflow uses only completed successful main CI and keeps the h
   assert.ok(workflow.includes(`github.event.workflow_run.head_repository.id == ${DEPLOYMENT_REPOSITORY_ID}`));
   assert.match(workflow, /persist-credentials: false/); assert.match(workflow, /actions: read/);
   assert.doesNotMatch(workflow, /npm (?:ci|install)|VERCEL_TOKEN|pull_request_target:|workflow_dispatch:/);
-  assert.equal((workflow.match(/secrets\.VERCEL_DEPLOY_HOOK/g) || []).length, 1);
+  assert.doesNotMatch(workflow, /secrets\.VERCEL_DEPLOY_HOOK/);
+  assert.match(workflow, /--verify-live/);
+});
+
+test('main starts automatically, waits for current CI, and still refuses unsuccessful verification', async () => {
+  const config = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
+  assert.equal(config.git.deploymentEnabled.main, true);
+  const fixture = previewFixture([[run({ status: 'in_progress', conclusion: null })], [run()]]);
+  const env = { ...fixture.env, VERCEL_ENV: 'production', VERCEL_GIT_COMMIT_REF: 'main' };
+  assert.equal((await guardVercelBuild(env, fixture.request, fixture.options)).buildPermitted, true);
+  assert.equal(fixture.sleeps.length, 1);
+  const failed = previewFixture([[run({ conclusion: 'failure' })]]);
+  await assert.rejects(guardVercelBuild(env, failed.request, failed.options), /did not pass/);
+});
+
+test('public verification requires matching release and health, and sends no credentials or POST', async () => {
+  const gh = fakeGithub();
+  let polls = 0;
+  const env = { ...environment(), VERCEL_DEPLOY_HOOK: undefined };
+  const request = async (url, init) => {
+    assert.notEqual(init.method, 'POST');
+    if (url.startsWith('https://api.github.com/')) return gh.request(url, init);
+    assert.equal(new Headers(init.headers).has('authorization'), false);
+    assert.equal(new URL(url).origin, 'https://groundwork-phi-two.vercel.app');
+    if (url.includes('/release.json')) return Response.json({ commit: ++polls === 1 ? otherCommit : commit });
+    return Response.json({ ok: polls >= 3 });
+  };
+  await assert.rejects(verifyLiveRelease(env, request, { attempts: 2, sleep: async () => {} }), { code: 'LIVE_UNCONFIRMED' });
+  assert.equal((await verifyLiveRelease(env, request, { attempts: 1 })).publicAliasVerified, true);
+  assert.equal(polls, 3);
 });

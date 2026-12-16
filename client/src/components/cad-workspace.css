@@ -11,6 +11,9 @@
 }
 [data-theme="light"] .cad-workspace { --cad-accent: #496335; --cad-active: #54743a12; --cad-warn: #8e601d; }
 .cad-workspace * { box-sizing: border-box; }
+.local-studio .cad-workspace { height: 100dvh; }
+.local-studio > [role="alert"] { margin: 0; padding: 12px; background: var(--studio-surface); color: var(--studio-text); }
+.local-studio .cad-project-actions a { display: inline-flex; align-items: center; text-decoration: none; }
 .cad-workspace :is(button, input, select, textarea) { font: inherit; }
 .cad-workspace button { cursor: pointer; }
 .cad-workspace button:disabled { cursor: default; opacity: .42; }
@@ -190,4 +193,47 @@
   .cad-statusbar .cad-guidance { order: 2; flex-basis: 100%; min-width: 0; font-size: 11px; }
   .cad-statusbar > span:last-child { display: none; }
   .cad-command-state { min-width: 38px; }
+}
+
+/* The panel switches stay reachable while camera settings scroll independently. */
+.cad-disciplines { overflow-x: auto; scrollbar-width: thin; }
+.cad-disciplines .cad-mode { color: var(--cad-accent); border-right: 1px solid var(--cad-line); }
+.cad-view-toolbar { overflow: hidden; }
+.cad-view-toolbar .cad-camera-controls {
+  display: flex; flex: 1 1 0; min-width: 0; gap: 4px; align-items: center;
+  overflow-x: auto; scrollbar-width: thin; white-space: nowrap;
+}
+.cad-camera-controls > * { flex-shrink: 0; }
+.cad-view-toolbar .cad-panel-toggle {
+  padding-inline: 8px; font-weight: 600; color: var(--cad-ink);
+  background: var(--cad-raised); border: 1px solid var(--cad-line); border-radius: 4px;
+}
+.cad-view-toolbar .cad-panel-toggle[aria-expanded="true"] { color: var(--cad-accent); background: var(--cad-active); }
+@media (max-width: 899px) {
+  .cad-panel-title { position: sticky; top: 0; z-index: 2; background: var(--cad-panel); padding-block: 0; }
+  .cad-panel-title button, .cad-inspector-tabs > button, .cad-object-select { min-height: 44px; }
+  .cad-panel-title button { min-width: 44px; }
+  .cad-view-toolbar { height: 46px; padding-inline: 4px; gap: 4px; }
+  .cad-view-toolbar .cad-panel-toggle { min-height: 44px; }
+  .cad-canvas-panel { --cad-camera-height: 46px; }
+}
+@media (max-width: 760px) {
+  .cad-explorer, .cad-inspector { top: 257px; }
+}
+
+.cad-contact-filter { display: flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
+.cad-finding { margin-top: 12px; overflow-wrap: anywhere; border-bottom: 1px solid var(--cad-line); }
+.cad-finding summary { cursor: pointer; padding: 9px 3px; color: var(--cad-accent); }
+.cad-finding ol { margin: 0; padding: 0 0 0 16px; list-style: decimal; }
+.cad-finding li { margin-bottom: 10px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.cad-finding small { display: block; color: var(--cad-muted); }
+
+/* Keep the selection overlay in the visible canvas at high desktop zoom. */
+@media (max-width: 760px) and (max-height: 500px) {
+  .local-studio .cad-workspace { min-height: 456px; }
+  .cad-viewport-note { display: none; }
+}
+@media (max-width: 220px) {
+  .local-studio .cad-workspace { grid-template-columns: 0 minmax(0, 1fr) 0; }
+  .cad-viewport:has([data-cad-dimension][style*="display: block"]) [aria-label="Viewport orientation cube"] { visibility: hidden; }
 }

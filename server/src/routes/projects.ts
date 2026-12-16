@@ -97,6 +97,7 @@ const projectTypeSchema = z.enum(PROJECT_TYPES);
 const projectNameSchema = z.object({
   name: z.string().trim().min(1, "Project name is required").max(80),
   projectType: projectTypeSchema.optional(),
+  designData: z.string().min(2).max(4_000_000).optional(),
 });
 
 const projectMetaSchema = z.object({
@@ -182,14 +183,33 @@ router.post(
       res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid input" });
       return;
     }
+    const { designData } = parsed.data;
+    let widthMm = 6000, depthMm = 4000;
+    let encrypted: string | null = null;
+    if (designData !== undefined) {
+      if (req.get("X-Groundwork-Account") !== req.user!.id) {
+        res.status(409).json({ error: "Refresh your account before copying a drawing.", code: "ACCOUNT_CHANGED" });
+        return;
+      }
+      const design = parseDesignInput(designData);
+      const dimension = z.number().int().min(1000).max(30000);
+      const input = z.object({ version: z.literal(1), room: z.object({ widthMm: dimension, depthMm: dimension }), furniture: z.array(z.unknown()) }).safeParse(design);
+      if (!input.success || (parsed.data.projectType ?? "house") !== "house" || !isReviewableSavedDesign(design, "house")) {
+        res.status(400).json({ error: "The browser drawing cannot be opened as an interior project." });
+        return;
+      }
+      ({ widthMm, depthMm } = input.data.room);
+      encrypted = encryptForUser(designData, req.user!.id);
+    }
+    const revision = encrypted === null ? 0 : 1;
     const id = randomId();
     const t = now();
     const created = (await withTransaction(async () => {
       if (!(await canAddActiveProject(req.user!.id))) return false;
       (await db.prepare(
-        `INSERT INTO projects (id, user_id, name, project_type, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      ).run(id, req.user!.id, parsed.data.name, parsed.data.projectType || "house", t, t));
+        `INSERT INTO projects (id, user_id, name, project_type, created_at, updated_at, width_mm, depth_mm, design_data, revision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, req.user!.id, parsed.data.name, parsed.data.projectType || "house", t, t, widthMm, depthMm, encrypted, revision));
       return true;
     }));
     if (!created) { res.status(403).json({ error: ACTIVE_PROJECT_LIMIT, code: "ACTIVE_PROJECT_LIMIT" }); return; }
@@ -198,11 +218,11 @@ router.post(
       id,
       name: parsed.data.name,
       projectType: parsed.data.projectType || "house",
-      widthMm: 6000,
-      depthMm: 4000,
+      widthMm,
+      depthMm,
       createdAt: t,
       updatedAt: t,
-      revision: 0,
+      revision,
       role: "owner", folder: "", archived: false, isTemplate: false,
     });
   }),
