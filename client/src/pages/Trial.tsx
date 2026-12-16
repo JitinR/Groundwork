@@ -1,0 +1,100 @@
+import {useEffect,useState} from "react";
+import {briefs,study,help,tasks,outcomes,trialReport,type Brief,type Outcome} from "../lib/trial";
+import {download} from "../lib/download";
+import {Modal,Button} from "../components/ui";
+import LocalStudio from "./LocalStudio";
+import "./trial.css";
+
+type Session={brief:Brief;design:ReturnType<typeof study>;start:number;record:boolean};
+
+function Guide({session,open,setOpen}:{session:Session;open:boolean;setOpen:(value:boolean)=>void}) {
+  const [query,search]=useState("");
+  const [results,setResults]=useState<Outcome[]>(tasks.map(()=>outcomes[0]));
+  const [errors,setErrors]=useState(0);
+  const [record,consent]=useState(session.record);
+  const [note,setNote]=useState("");
+  const [rating,rate]=useState("");
+  const [reuse,again]=useState("Undecided");
+  const [saved,mark]=useState(false);
+  const matches=help.filter(pair=>pair.join(" ").toLowerCase().includes(query.toLowerCase().trim()));
+  useEffect(()=>{
+    if(!record)return;
+    const count=()=>setErrors(n=>n+1);
+    window.addEventListener("error",count);
+    window.addEventListener("unhandledrejection",count);
+    return ()=>{window.removeEventListener("error",count);window.removeEventListener("unhandledrejection",count)};
+  },[record]);
+  return <>
+    <Modal open={open} title={session.brief.title} onClose={()=>setOpen(false)} wide>
+      <div className="trial-guide">
+        <p>{session.brief.goal}</p>
+        <ol><li>Choose a wall in Model explorer and check Length in the inspector.</li>
+          <li>Change a dimension or use Furnish. Undo, then redo the change.</li>
+          <li>Review the plan and open Storage. Download a recovery file, keep a version and try restoring.</li></ol>
+        <p>Open Trial guide again to find help or record your experience. All drawings and versions disappear on reload.</p>
+        <Button onClick={()=>setOpen(false)}>Continue drawing</Button>
+        <label>Search help<input type="search" value={query} placeholder="Try furniture or recovery" onChange={e=>search(e.target.value)}/></label>
+        {matches.map(([title,body])=><details key={title}><summary>{title}</summary><p>{body}</p></details>)}
+        {!matches.length && <p role="status">No topic found. Try “wall” or “save”.</p>}
+        {record && <form onChange={()=>mark(false)} onSubmit={e=>{
+          e.preventDefault();
+          const report=trialReport(session.brief,results,performance.now()-session.start,errors,+rating,reuse,note);
+          download("groundwork-feedback.json",JSON.stringify(report,null,2),"application/json");
+          mark(true);
+        }}>
+          <h4>Feedback and bug report</h4>
+          {tasks.map((task,i)=><label key={task}>{task}<select value={results[i]} onChange={e=>setResults(results.map((v,k)=>i===k?e.target.value as Outcome:v))}>
+            {outcomes.map(o=><option key={o}>{o}</option>)}</select></label>)}
+          <label>Satisfaction (1 low to 10 high)<input required type="number" min={1} max={10} value={rating} onChange={e=>rate(e.target.value)}/></label>
+          <label>Would you use this again?<select value={reuse} onChange={e=>again(e.target.value)}><option>Undecided</option><option>Yes</option><option>No</option></select></label>
+          <label>What happened? Omit names, client data and credentials.<textarea value={note} maxLength={800} onChange={e=>setNote(e.target.value)}/></label>
+          <p>Browser errors counted while drawing · {errors}. Feedback downloads to your device. Nothing is submitted.</p>
+          <Button type="submit">Download feedback</Button>
+          <Button type="button" variant="ghost" onClick={()=>{setNote("");setErrors(0);setResults(tasks.map(()=>outcomes[0]));rate("");again("Undecided");consent(false)}}>Discard feedback and stop recording</Button>
+          {saved && <p role="status">Download requested. Review the file before sharing it.</p>}
+        </form>}
+        <p>No staffed support is available. Stop if a save fails or data looks unfamiliar.</p>
+        <a href="/trial">Leave and choose another study</a>
+      </div>
+    </Modal>
+  </>;
+}
+
+export default function Trial(){
+  const [brief,select]=useState<Brief>(briefs[0]);
+  const [record,consent]=useState(false);
+  const [session,start]=useState<Session>();
+  const [open,setOpen]=useState(true);
+  if(session)return <>
+    <LocalStudio trial={session.design} guide={<button className="cad-button" aria-haspopup="dialog" onClick={()=>setOpen(true)}>Trial guide</button>}/>
+    <Guide session={session} open={open} setOpen={setOpen}/>
+  </>;
+  return <main className="trial-page">
+    <header><a href="/">groundwork</a><span>Concept studio / Practice session</span></header>
+    <div className="trial-layout">
+      <section><h1>Choose a study</h1><p>Explore a sample plan, make a change and review the result. No account needed.</p>
+        <div className="trial-options">{briefs.map((b,i)=><button key={b.id} aria-pressed={brief===b} onClick={()=>select(b)}>
+          <span>0{i+1}</span><strong>{b.title}</strong><small>{b.width/1000} × {b.depth/1000} m</small>
+        </button>)}</div>
+      </section>
+      <section className="trial-detail" aria-labelledby="trial-brief"><div aria-live="polite">
+        <h2 id="trial-brief">{brief.title}</h2>
+        <svg viewBox="-30 -30 360 250" role="img" aria-label={"Schematic footprint for "+brief.title}>
+          <defs><pattern id="trial-grid" width="15" height="15" patternUnits="userSpaceOnUse"><path d="M15 0H0V15" fill="none" stroke="#c8d6ce" strokeWidth=".8"/></pattern></defs>
+          <path fill="url(#trial-grid)" d="M-30 -30h360v250h-360z"/>
+          <g fill="none" stroke="currentColor" strokeWidth="4" transform={"translate(15 "+(94-135*brief.depth/brief.width)+") scale(1 "+(1.5*brief.depth/brief.width)+")"}>
+            <path d="M0 180V0H270V180H90M60 180H0"/>
+            <path d={"M"+270*brief.split+" 0v76m0 28v76"}/>
+            {brief.id==="three" && <path d="M135 60H270M135 120H270"/>}
+            {brief.id==="office" && <path d="M40 42h50v26H40zM180 42h50v26h-50z"/>}
+          </g>
+        </svg>
+        <p>{brief.goal}</p></div>
+        <p>Use sample data only. This temporary workspace clears when you reload or leave. Downloads remain on your device. Studies are schematic and unsuitable for construction.</p>
+        <label><input type="checkbox" checked={record} onChange={e=>consent(e.target.checked)}/> I agree to record task outcomes, elapsed time, browser error counts and optional feedback in this tab. I can discard or download the record. Nothing is sent automatically.</label>
+        <button className="trial-start" onClick={()=>start({brief,record,start:performance.now(),design:study(brief)})}>Open study <span aria-hidden="true">↗</span></button>
+        <small>Participation is voluntary. Support is currently unstaffed. <a href="/privacy.html">Privacy</a></small>
+      </section>
+    </div>
+  </main>
+}

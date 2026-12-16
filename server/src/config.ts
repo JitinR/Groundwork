@@ -37,8 +37,10 @@ if ((!isIP(BIND_HOST) && BIND_HOST !== "localhost") || (!IS_PROD && !isLoopbackA
   throw new Error("BIND_HOST must be an IP address or localhost; development and test must bind to loopback");
 }
 
+const trial = process.env.GROUNDWORK_TRIAL === "1";
 export const PAYMENTS_MODE = process.env.PAYMENTS_MODE || (IS_PROD ? "" : "demo");
-if (!["demo", "live"].includes(PAYMENTS_MODE) || (IS_PROD && PAYMENTS_MODE !== "live")) {
+if (trial ? PAYMENTS_MODE !== "disabled" : (!["demo", "live"].includes(PAYMENTS_MODE) || (IS_PROD && PAYMENTS_MODE !== "live"))) {
+  if (trial) throw Error("Trial deployments require disabled payments");
   throw new Error("PAYMENTS_MODE must be live in production, or demo/live in development and test");
 }
 
@@ -80,7 +82,14 @@ if (databaseProvider === "supabase") {
   } catch { throw new Error("Supabase requires a valid server-only DATABASE_URL"); }
 }
 const databaseCaFile = process.env.DATABASE_SSL_CA_FILE || (databaseProvider === "supabase" ? path.join(SERVER_ROOT, "certs", "supabase-root-2021.crt") : undefined);
+if (trial && NODE_ENV !== "test") {
+  if (!SERVERLESS || process.env.VERCEL_ENV !== "preview" || databaseProvider !== "supabase"
+    || new URL(databaseUrl).username.split(".")[0] !== "groundwork_trial_api") {
+    throw Error("Trial storage requires a preview and its dedicated runtime login");
+  }
+}
 export const DATABASE = {
+  trial,
   provider: databaseProvider as "sqlite" | "supabase",
   url: databaseUrl,
   adminUrl: process.env.DATABASE_ADMIN_URL || "",

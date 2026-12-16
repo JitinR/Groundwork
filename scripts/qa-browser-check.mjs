@@ -82,9 +82,15 @@ try {
         const saved=await api(ctx.request,"POST","/api/projects",201,{name:"QA access trial",projectType:"house",designData:JSON.stringify({version:1,room:{widthMm:6000,depthMm:4000,wallHeightMm:2700,wallColor:"#eeeeee",floorColor:"#aaaaaa"},furniture:[],curtains:null})},auth.csrfToken,auth.user.id);
         const path="/api/projects/"+saved.id;
         const load=async()=>{
-          const fetched=page.waitForResponse(r=>r.url()===baseURL+path);
-          await page.goto("/editor/"+saved.id);
-          const project=await (await fetched).json();
+          const [fetched]=await Promise.all([
+            page.waitForResponse(r=>r.url()===baseURL+path && r.request().method()==="GET"),
+            page.goto("/editor/"+saved.id)
+          ]);
+          assert.equal(fetched.status(),200);
+          await page.getByText("QA access trial",{exact:true}).first().waitFor({state:"attached"});
+          await page.getByRole("button",{name:"Toggle model explorer",exact:true}).waitFor();
+          // Browser navigation may evict the response body. Cross-check the active cookie jar.
+          const project=await api(ctx.request,"GET",path,200,undefined,auth.csrfToken,auth.user.id);
           assert.equal(project.revision,saved.revision);
           assert.equal(project.accountId,auth.user.id);
           return project.design;

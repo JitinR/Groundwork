@@ -13,6 +13,8 @@ async function run() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'groundwork-postgres-flow-'));
   const root = path.resolve(__dirname, '..');
   const engine = new PGlite();
+  const trial = process.argv.includes('--trial');
+  const schema = trial ? 'groundwork_trial' : 'groundwork';
   let server, database;
   let tail = Promise.resolve();
   async function acquire() {
@@ -40,9 +42,9 @@ async function run() {
     async end() {}
   };
   Object.assign(process.env, {
-    NODE_ENV: 'test', BIND_HOST: '127.0.0.1', MASTER_KEY: randomBytes(32).toString('base64'),
+    GROUNDWORK_TRIAL: trial ? '1' : '0', NODE_ENV: 'test', BIND_HOST: '127.0.0.1', MASTER_KEY: randomBytes(32).toString('base64'),
     GROUNDWORK_DATA_DIR: directory, DATABASE_PROVIDER: 'supabase', DATABASE_URL: 'postgresql://fixture:fixture@localhost/test',
-    DATABASE_ADMIN_URL: '', DATABASE_SSL_CA_FILE: '', PAYMENTS_MODE: 'demo', MAIL_PROVIDER: 'console',
+    DATABASE_ADMIN_URL: '', DATABASE_SSL_CA_FILE: '', PAYMENTS_MODE: trial ? 'disabled' : 'demo', MAIL_PROVIDER: 'console',
     GROUNDWORK_DEV_OTP: '1', GROUNDWORK_SERVER_ROLE: 'authority', GROUNDWORK_AUTHORITY_GATEWAY_MODE: 'direct',
     NATIVE_WORKER_ENABLED: 'false', NATIVE_ISOLATION_ACKNOWLEDGED: 'false',
   });
@@ -53,7 +55,12 @@ async function run() {
     const load = file => import(pathToFileURL(path.join(root, file)).href);
     const { postgresMigrationSql } = await load('server/src/postgresDatabase.ts');
     await engine.exec(await postgresMigrationSql());
-    await engine.exec('SET ROLE groundwork_runtime');
+    if (trial) {
+      const { trialSchema } = await load('scripts/trial-schema.mjs');
+      await engine.exec(trialSchema(await postgresMigrationSql()));
+      await engine.exec('SET ROLE groundwork_trial_runtime');
+      await assert.rejects(() => engine.query('SELECT 1 FROM groundwork.users LIMIT 0'),{code:'42501'});
+    } else await engine.exec('SET ROLE groundwork_runtime');
     const [{ app }, { db, now }, { hashPassword, sha256Hex }, { buildDxf }] = await Promise.all([
       load('server/src/index.ts'), load('server/src/db.ts'), load('server/src/crypto.ts'),
       load('client/src/lib/dxf.ts'),
@@ -85,6 +92,15 @@ async function run() {
     const owner = new Client();
     assert.equal((await owner.request('POST','/api/auth/login',{ email:'PG-OWNER@EXAMPLE.INVALID', password })).status,200);
     assert.equal((await owner.request('GET','/api/auth/me')).data.user.id,'pg-owner');
+    if (trial) {
+      const health = await owner.request('GET','/api/health');
+      assert.equal(health.data.trial,true);
+      assert.equal(health.data.billing,false);
+      for(const path of ['/api/payments/create','/api/organizations/demo/billing/seats']){
+        const blocked=await owner.request('POST',path,{});
+        assert.equal(blocked.data.code,'trial_billing_disabled');
+      }
+    }
     const created = await owner.request('POST','/api/projects',{ name:'PostgreSQL project',projectType:'house' });
     assert.equal(created.status,201,JSON.stringify(created.data));
     const id = created.data.id;
@@ -155,9 +171,9 @@ async function run() {
     assert.deepEqual(ownerLinks.data.links.find(item => item.id === link.data.id).decisions,[decision.data.decision]);
     // Telemetry can still hold a pooled transaction after an HTTP response.
     // Run each expected failure outside that transaction on PGlite's shared connection.
-    await assert.rejects(() => standaloneQuery("UPDATE groundwork.project_share_decisions SET decision='changes_requested'"), { code: '42501' });
-    await assert.rejects(() => standaloneQuery("UPDATE groundwork.project_share_issues SET dxf_encrypted='different'"), { code: '42501' });
-    await assert.rejects(() => standaloneQuery('DELETE FROM groundwork.project_share_issues'), { code: '42501' });
+    await assert.rejects(() => standaloneQuery("UPDATE "+schema+".project_share_decisions SET decision='changes_requested'"), { code: '42501' });
+    await assert.rejects(() => standaloneQuery("UPDATE "+schema+".project_share_issues SET dxf_encrypted='different'"), { code: '42501' });
+    await assert.rejects(() => standaloneQuery('DELETE FROM '+schema+'.project_share_issues'), { code: '42501' });
     const copied = await other.request('POST',`/api/projects/${id}/duplicate`,{ name:'Personal draft' });
     assert.equal(copied.status,201);
     assert.deepEqual((await other.request('GET',`/api/projects/${copied.data.id}`)).data.design,design);
@@ -200,10 +216,42 @@ async function run() {
     assert.equal((await other.request('POST',`${tenantShare}/decision`,tenantApproval)).status,201);
     assert.equal((await owner.request('DELETE',`${orgUrl}/members/pg-other`)).status,200);
     assert.equal((await other.request('GET',`${tenantShare}/artifacts/pdf`)).status,404);
-    await assert.rejects(() => standaloneQuery('UPDATE groundwork.project_share_links SET organization_id=NULL WHERE id=$1',[tenantLink.data.id]), /organization scope.*cannot be changed/);
+    await assert.rejects(() => standaloneQuery('UPDATE '+schema+'.project_share_links SET organization_id=NULL WHERE id=$1',[tenantLink.data.id]), /organization scope.*cannot be changed/);
     assert.equal((await owner.request('DELETE',`${linksUrl}/${tenantLink.data.id}`)).status,200);
     assert.equal((await owner.request('GET',tenantShare)).status,404);
     assert.deepEqual((await owner.request('GET',`${linksUrl}/${tenantLink.data.id}/artifacts/pdf`,undefined,{},true)).data,pdf);
+    if (trial) {
+      // These accounts only exist in this in-memory PostgreSQL engine.
+      const {study,briefs}=await load('client/src/lib/trial.ts');
+      const actors=Array.from({length:10},(_,i)=>({id:'participant-'+i,client:new Client(),model:study(briefs[i%briefs.length])}));
+      for (const {id} of actors) await db.prepare(`INSERT INTO users
+        (id,email,email_verified,password_salt,password_hash,country,password_changed_at,created_at,updated_at)
+        VALUES(?,?,1,?,?,'IN',?,?,?)`).run(id,id+'@example.invalid',hashed.salt,hashed.hash,now(),now(),now());
+      await Promise.all(actors.map(async a=>{
+        assert.equal((await a.client.request('POST','/api/auth/login',{email:a.id+'@example.invalid',password})).status,200);
+        const create=await a.client.request('POST','/api/projects',{name:'Sample '+a.id,projectType:'house'});
+        assert.equal(create.status,201);
+        a.path='/api/projects/'+create.data.id;
+      }));
+      const start=performance.now();
+      await Promise.all(actors.map(async a=>{
+        const save=await a.client.request('PATCH',a.path,{designData:JSON.stringify(a.model),baseRevision:0});
+        assert.equal(save.status,200);
+      }));
+      const saved=performance.now();
+      await Promise.all(actors.map(async a=>{
+        const read=await a.client.request('GET',a.path);
+        assert.equal(read.status,200);
+        assert.equal(read.data.accountId,a.id);
+        assert.deepEqual(read.data.design,JSON.parse(JSON.stringify(a.model)));
+      }));
+      const opened=performance.now();
+      await Promise.all(actors.map(async (a,i)=>{
+        const other=actors[(i+1)%actors.length];
+        assert.equal((await a.client.request('GET',other.path)).status,404);
+      }));
+      console.log(JSON.stringify({environment:'isolated Postgres engine',trialUsers:actors.length,concurrentSavesMs:Math.ceil(saved-start),concurrentReadsMs:Math.ceil(opened-saved),crossAccountDenials:actors.length}));
+    }
     const budgets = await load('server/src/providerBudget.ts');
     const permit = await budgets.admitProviderRequest({userId:'pg-owner',kind:'assistant',tokenBudget:1});
     await budgets.releaseProviderPermit(permit);

@@ -54,7 +54,7 @@ const identityColumns: Readonly<Record<string, string>> = {
   organization_audit: "id", project_sync_operations: "sequence",
 };
 
-export function postgresSql(sql: string, options: { returningIdentity?: boolean } = {}): { sql: string; parameters: number; identity?: string } {
+export function postgresSql(sql: string, options: { returningIdentity?: boolean; trial?: boolean } = {}): { sql: string; parameters: number; identity?: string } {
   const lexed = tokens(sql);
   let parameterCount = 0;
   const significant = lexed.filter((token) => token.kind !== "space" && !(token.kind === "protected" && /^(--|\/\*)/.test(token.text)));
@@ -90,7 +90,7 @@ export function postgresSql(sql: string, options: { returningIdentity?: boolean 
       if (significant[index + 1]?.text === ".") continue;
       if (previous === "UPDATE" && significant[index - 2]?.text.toUpperCase() === "DO") continue;
       if (previous === "INTO") insertedTable = token.text.toLowerCase();
-      token.text = `groundwork.${token.text}`;
+      token.text = `${options.trial ? "groundwork_trial" : "groundwork"}.${token.text}`;
     }
     if (token.text.toUpperCase() === "LIMIT" && significant[index + 1]?.text === "-" && significant[index + 2]?.text === "1" && significant[index + 3]?.text.toUpperCase() === "OFFSET") {
       token.text = ""; significant[index + 1].text = ""; significant[index + 2].text = "";
