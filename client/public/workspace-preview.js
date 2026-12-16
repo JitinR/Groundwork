@@ -124,7 +124,16 @@ function mountPreview(form) {
     if (text !== undefined) element.textContent = text;
   }
 
+  const edit = byId('sample-edit');
+  edit?.addEventListener('click', event => {
+    if (!updateInputs(true)) { event.preventDefault(); return; }
+    syncInputs();
+    draw();
+  });
   function draw() {
+    if (edit) edit.href = '/design#room?' + new URLSearchParams({
+      w: String(room.widthM), d: String(room.depthM), split: partition.value, unit
+    });
     const model = previewDrawing(room, unit, view, partition.value);
     setDrawingAttributes('sample-outline', model.outline);
     setDrawingAttributes('sample-dimensions', { d: model.dimensions });

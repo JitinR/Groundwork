@@ -102,3 +102,30 @@ export function compareDrawing(before: Design, after: Design) {
   for (const id of base.keys()) if (!current.has(id)) removed++;
   return { added, changed, removed };
 }
+
+/** Plain-language deltas accompany both the on-screen comparison and its report. */
+export function layoutChanges(a:Design,b:Design) {
+  const lines: string[] = [];
+  const move = (label:string, dx:number, dz:number) => {
+    const parts = [Math.abs(dx)>.0001 && Math.abs(+dx.toFixed(3))+" mm "+(dx>0?"right":"left"),
+      Math.abs(dz)>.0001 && Math.abs(+dz.toFixed(3))+" mm "+(dz>0?"down":"up")].filter(Boolean);
+    if (parts.length) lines.push(label+" moved "+parts.join(" and "));
+  };
+  const old = new Map(cadObjects(a).map(o=>[o.id,o]));
+  for (const obj of cadObjects(b)) {
+    const prev = old.get(obj.id);
+    if (prev && obj.kind==="wall") move(obj.label || "Wall",(obj.x-prev.x)*1000,(obj.z-prev.z)*1000);
+  }
+  const furniture = new Map(a.furniture.map(f=>[f.id,f]));
+  for (const f of b.furniture) {
+    const prev = furniture.get(f.id);
+    if (!prev) { lines.push(f.name+" added"); continue; }
+    furniture.delete(f.id);
+    move(f.name,f.x-prev.x,f.z-prev.z);
+    if (prev.rotationDeg!==f.rotationDeg) lines.push(f.name+" rotated from "+prev.rotationDeg+"° to "+f.rotationDeg+"°");
+    if (prev.color!==f.color) lines.push(f.name+" colour changed from "+prev.color+" to "+f.color);
+    if (prev.finish!==f.finish) lines.push(f.name+" finish changed from "+(prev.finish??"satin")+" to "+(f.finish??"satin"));
+  }
+  for (const f of furniture.values()) lines.push(f.name+" removed");
+  return lines;
+}

@@ -5,7 +5,7 @@ import express from "express";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import multer from "multer";
-import { IS_PROD, NODE_ENV, PORT, BIND_HOST, SERVERLESS, isLoopbackAddress } from "./config.js";
+import { IS_PROD, PAYMENTS_MODE, NODE_ENV, PORT, BIND_HOST, SERVERLESS, isLoopbackAddress } from "./config.js";
 import { DesignInputError } from "./designValidation.js";
 import { RouteParameterError } from "./routeParams.js";
 import { db, now } from "./db.js";
@@ -136,7 +136,7 @@ app.get("/api/health", asyncHandler(async (_req, res) => {
   } catch {
     console.error(JSON.stringify({ type: "health.database_unavailable" }));
   }
-  res.set("Cache-Control", "no-store").status(ok ? 200 : 503).json({ ok, uptime: process.uptime() });
+  res.set("Cache-Control", "no-store").status(ok ? 200 : 503).json({ ok, uptime: process.uptime(), ...(PAYMENTS_MODE==="disabled" ? {trial:true, billing:false} : {}) });
 }));
 
 app.get("/api/countries", (_req, res) => {
@@ -157,6 +157,11 @@ app.use("/api/projects/:projectId/renders", (req, res, next) => {
 }, renderJobRoutes);
 app.use("/api/projects", projectRoutes);
 app.use("/api/share", shareRoutes);
+if (PAYMENTS_MODE === "disabled") {
+  app.use(["/api/payments", "/api/organizations/:organizationId/billing"], (_req, res) => {
+    res.status(403).json({code:"trial_billing_disabled",error:"Payments are disabled for this trial."});
+  });
+}
 app.use("/api/payments", paymentRoutes);
 app.use("/api/assistant", featureFlagGuard("assistant"), assistantRoutes);
 app.use("/api/cad-exchange", cadExchangeRoutes);

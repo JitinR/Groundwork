@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { RoomCheck } from "../components/RoomCheck";
 import { RecoveryControl } from "../components/RecoveryControl";
+import { ComparePlans } from "../components/RoomPlan";
 import { CadWorkspace } from "../components/CadWorkspace";
 import { useToast } from "../components/Toast";
 import { Button, Input, Modal } from "../components/ui";
@@ -12,17 +13,18 @@ import "../components/workspace.css";
 import { clearGuestDrawing, privacyRequest, temporaryStore } from "../lib/guestPrivacy";
 import { download as downloadRequest } from "../lib/download";
 
-export default function LocalStudio() {
-  const [temporary]=useState(()=>new URLSearchParams(location.search).get("device")==="shared" ? temporaryStore() : null);
+export default function LocalStudio({trial, guide}: {trial?:Design; guide?:React.ReactNode}) {
+  const [temporary]=useState(()=>trial || new URLSearchParams(location.search).get("device")==="shared" ? temporaryStore() : null);
   const browserStore=()=>temporary ?? window.localStorage;
   const [initial] = useState(() => openDrawing(browserStore));
-  const [design, setDesign] = useState(initial.design);
+  const [design, setDesign] = useState(trial ?? initial.design);
   const [saved, setSaved] = useState(initial.stored !== null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [changed, setChanged] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [open, setOpen] = useState(false);
+  const [comparing,setComparing]=useState("");
   const [packaging, setPackaging] = useState(false);
   const [name, setName] = useState("");
   const [problem, setProblem] = useState(initial.problem);
@@ -170,6 +172,7 @@ export default function LocalStudio() {
     {!open && (notice || problem || recoveryError) && <p role="alert">{notice} {problem} {recoveryError}</p>}
     <CadWorkspace
       temporary={!!temporary}
+      checkpoint={()=> !saving && !changed && capture("Before new room")}
       key={generation}
       design={design}
       onChange={edit}
@@ -180,10 +183,11 @@ export default function LocalStudio() {
       remoteRevision={null}
       onSave={save}
       projectControls={<>
+        {guide}
         <button className="cad-button" aria-haspopup="dialog" onClick={() => { refresh(); setOpen(true); }}>Versions</button>
-        <RoomCheck design={design} replace={dirty || saving || changed ? undefined : copy=>{edit(copy);setGeneration(n=>n+1);}}/><RecoveryControl design={design} blocked={dirty || saving || changed} restore={copy=>{edit(copy);setGeneration(n=>n+1);}}/>
+        <RoomCheck design={design}/><RecoveryControl design={design} blocked={dirty || saving || changed} restore={copy=>{edit(copy);setGeneration(n=>n+1);}}/>
         <a className="cad-button" href="/">Home</a>
-        <a className="cad-button" href="/dashboard">My projects</a>
+        {!trial && <a className="cad-button" href="/dashboard">My projects</a>}
       </>}
     />
     <Modal open={open} onClose={() => { if (!packaging) setOpen(false); }} title="Drawing versions">
@@ -232,6 +236,8 @@ export default function LocalStudio() {
             <strong className="break-words">{item.name}</strong>
             <p>{new Date(item.createdAt).toLocaleString()} · {cadObjects(item.design).length} objects</p>
             <p>Since this version · {diff.added} added · {diff.changed} edited · {diff.removed} removed</p>
+            <button className="underline py-2" aria-expanded={comparing===item.key} onClick={()=>setComparing(comparing===item.key?"":item.key)}>Compare plans</button>
+            {comparing===item.key && <ComparePlans a={item.design} b={design}/>}
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" disabled={packaging} onClick={() => void compare(item)}>Compare ZIP</Button>
               <Button size="sm" disabled={saving || changed || packaging} onClick={() => restore(item.design)}>Open as draft</Button>

@@ -1,7 +1,7 @@
 import type { Design } from "../types";
 import { buildIfcStep, validateIfcRoundTrip } from "./bim";
 import { cadObjects, cadQuantities, validateDocument } from "./cadModel";
-import { compareDrawing, type LocalVersion } from "./localDrawing";
+import { compareDrawing, layoutChanges, type LocalVersion } from "./localDrawing";
 import { buildSavedReviewFiles } from "./reviewPackage";
 
 function takeoff(design: Design) {
@@ -44,6 +44,7 @@ export async function optionPackage(version: LocalVersion, working: Design) {
     const title = (next?.label || old?.label || next?.kind || old?.kind || "Object").replace(/[\r\n]/g, " ");
     changes.push((!old ? "Added" : !next ? "Removed" : "Edited") + "  " + title + "  [" + id + "]");
   }
+  const layout = layoutChanges(a,b).map(line=>line.replace(/[\r\n]/g," "));
   const scope = "Local design comparison only. No approval or cloud revision is implied. DXF in mm, IFC in metres. Check PDF scale at 100%. Lengths include openings. Slab footprints may overlap. Counts cover authored CAD objects, including hidden objects.";
   const report = [
     "GROUNDWORK   /   OPTION COMPARISON", "", scope, "",
@@ -52,6 +53,8 @@ export async function optionPackage(version: LocalVersion, working: Design) {
       "Slab footprint   " + item.quantities.slabFootprintM2.toFixed(3) + " m²",
       ...item.pdfWarnings.map(note => "PDF   " + note), ...item.dxfWarnings.map(note => "DXF   " + note), ""]),
     "CAD OBJECT CHANGES FROM A TO B", ...changes.length ? changes : ["No object changes."],
+    "", "WALL MOVES AND FURNITURE FROM A TO B", ...layout,
+    "Furniture changes are listed separately from CAD counts. Confirm furniture coverage in each format.",
     "", "IFC is a coordination export. Check approximations and omitted geometry with the receiving practice.",
   ].join("\n");
   outputs.push({ name: "comparison.txt", content: report });
@@ -60,6 +63,6 @@ export async function optionPackage(version: LocalVersion, working: Design) {
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
     return { name: file.name, bytes: bytes.length, sha256: Array.from(digest, n => n.toString(16).padStart(2, "0")).join("") };
   }));
-  outputs.push({ name: "manifest.json", content: JSON.stringify({ version: 1, scope, before, after, summary, files }, null, 2) });
+  outputs.push({ name: "manifest.json", content: JSON.stringify({ version: 1, scope, before, after, summary, layout, files }, null, 2) });
   return outputs;
 }

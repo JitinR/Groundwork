@@ -133,3 +133,36 @@ export function assessRoom(d:Design) {
   }
   return {supported:true,reason:"",clearWidth,clearDepth,issues};
 }
+
+export function placementIssues(design:Design, item:FurnitureItem) {
+  const b = furnitureBox(item);
+  if (![b.x,b.z,b.rotationDeg,b.w,b.d].every(Number.isFinite) || !b.w || !b.d) return ["Choose a valid item and enter both coordinates."];
+  const issues = new Set<string>();
+  if (Math.abs(b.x)+halfSpan(b,{x:1,z:0}) > design.room.widthMm/2+.001 ||
+      Math.abs(b.z)+halfSpan(b,{x:0,z:1}) > design.room.depthMm/2+.001)
+    issues.add("Move this item inside the original room boundary.");
+  for (const wall of walls(design)) {
+    const label = wall.object.label ?? "wall";
+    if (intersects(wall,b)) issues.add("Move away from " + label + ".");
+    const [axis] = axes(wall);
+    for (const hole of wall.object.openings ?? []) {
+      if (hole.kind !== "door") continue;
+      const offset = hole.offsetM*1000;
+      if (intersects(b,{ ...wall, x:wall.x+axis.x*offset, z:wall.z+axis.z*offset, w:hole.widthM*1000, d:wall.d+1800 }))
+        issues.add("Keep 900 mm clear at the door on " + label + ". Move this item to the side.");
+    }
+  }
+  for (const other of design.furniture) {
+    if (item.id !== other.id && item.type !== "rug" && other.type !== "rug" && intersects(b,furnitureBox(other)))
+      issues.add("Check overlap with " + other.name + ".");
+  }
+  return [...issues];
+}
+
+export function suggestPosition(design:Design, item:FurnitureItem) {
+  for (const x of [-.25,.25,0,-.34,.34]) for (const z of [-.24,0,.24]) {
+    const next = { ...item, x: Math.round(x*design.room.widthMm), z: Math.round(z*design.room.depthMm) };
+    if (!placementIssues(design,next).length) return next;
+  }
+  return item;
+}

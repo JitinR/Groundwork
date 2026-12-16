@@ -69,6 +69,12 @@ jobs:
             GROUNDWORK_REVIEW_ENGINE="$engine" GROUNDWORK_REVIEW_EVIDENCE="artifacts/session-$engine.json" node scripts/qa-browser-check.mjs > "$RUNNER_TEMP/session-$engine.log"
           done
 
+      - name: Verify practice sessions, room editing and feedback consent
+        env:
+          GROUNDWORK_PLAYWRIGHT_MODULE: ${{ runner.temp }}/measurement/node_modules/playwright/index.mjs
+          GROUNDWORK_REVIEW_EVIDENCE: artifacts/trial-flow.json
+        run: node scripts/trial-check.mjs
+
       - name: Keep commit-specific measurement evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -78,6 +84,7 @@ jobs:
             artifacts/measurements.json
             artifacts/measurement-transfer.json
             artifacts/session-*.json
+            artifacts/trial-flow.json
           retention-days: 30
           if-no-files-found: error
 
@@ -86,6 +93,9 @@ jobs:
 
       - name: Verify PostgreSQL API flow
         run: npm run test:postgres-flow
+
+      - name: Verify isolated trial data and cross-schema denial
+        run: npm run test:postgres-flow -- --trial
 
       - name: Verify scoped native worker PostgreSQL transport
         run: npm run test:native-worker:postgres

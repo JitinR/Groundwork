@@ -1,7 +1,7 @@
 // Built loopback candidate by default. --live-readonly blocks writes in an isolated guest context.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { readFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -41,9 +41,12 @@ try {
     if (process.env.GROUNDWORK_REVIEW_ENGINE && process.env.GROUNDWORK_REVIEW_ENGINE !== engine.name()) continue;
     const browser = await engine.launch(engine.name() === 'chromium' ? { args: ['--enable-webgl', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } : {});
     try {
-      const cases = Array.from({length:24}, (_,i)=>({
+      const generated = process.env.GROUNDWORK_GAN_CASES;
+      const cases = generated ? JSON.parse(await readFile(generated,"utf8")).cases : Array.from({length:24}, (_,i)=>({
         width: [320,390,760,768,899,900,1280,1024][i%8], length: (1201+i*137)/1000
       }));
+      assert.equal(cases.length,24);
+      assert.ok(cases.every(c=>Number.isInteger(c.width) && c.width>=320 && c.width<=1280 && Number.isFinite(c.length) && c.length>0 && c.length<=10));
       const guest = await browser.newContext({baseURL, viewport:{width:1280,height:720}, acceptDownloads:true});
       if (live) await guest.route("**/*", route => ["GET","HEAD"].includes(route.request().method()) ? route.continue() : route.abort());
       const page = await guest.newPage();

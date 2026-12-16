@@ -19,7 +19,7 @@ const MIGRATIONS = [
 // for quotas, billing, TOTP replay checks, leases and optimistic revisions.
 const TRANSACTION_LOCK = "711326018359731";
 const MIGRATION_LOCK = "711326018359732";
-export interface PostgresConfiguration { url: string; adminUrl?: string; sslCa?: string; poolMax: number; }
+export interface PostgresConfiguration { trial?: boolean; url: string; adminUrl?: string; sslCa?: string; poolMax: number; }
 export interface PostgresClient {
   query(text: string, values?: unknown[]): Promise<QueryResult>;
   release(error?: Error | boolean): void;
@@ -67,6 +67,7 @@ function normalize(result: QueryResult): Record<string, unknown>[] {
 
 interface TransactionContext { client: PostgresClient; active: boolean; childTail: Promise<void>; effects: CommitEffect[]; }
 export async function createPostgresAdapter(configuration: PostgresConfiguration, options: { pool?: PostgresPool } = {}): Promise<DatabaseAdapter> {
+  const trial = configuration.trial === true;
   const pool: PostgresPool = options.pool ?? new Pool(postgresPoolConfiguration(configuration));
   pool.on?.("error", () => { console.error("[groundwork] Idle database connection was interrupted"); });
   const storage = new AsyncLocalStorage<TransactionContext>();
@@ -94,7 +95,9 @@ export async function createPostgresAdapter(configuration: PostgresConfiguration
     } finally { client.release(broken); }
   }
   try {
-    const result = await pool.query("SELECT version FROM groundwork.schema_migrations WHERE version=$1", [POSTGRES_SCHEMA_VERSION]);
+    const result = await pool.query(trial
+      ? "SELECT version FROM groundwork_trial.schema_migrations WHERE version=$1 AND NOT has_schema_privilege(current_user,'groundwork','USAGE')"
+      : "SELECT version FROM groundwork.schema_migrations WHERE version=$1", [POSTGRES_SCHEMA_VERSION]);
     if (result.rowCount !== 1) throw new Error("Schema is not initialized");
   } catch {
     await pool.end();
@@ -102,7 +105,7 @@ export async function createPostgresAdapter(configuration: PostgresConfiguration
   }
   const database: Db = {
     prepare(sql) {
-      const statement = postgresSql(sql);
+      const statement = postgresSql(sql, { trial });
       function parameters(values: unknown[]): unknown[] {
         if (values.length !== statement.parameters) throw new Error("Incorrect SQL parameter count");
         return values.map((value) => typeof value === "bigint" ? value.toString() : value instanceof Uint8Array && !Buffer.isBuffer(value) ? Buffer.from(value) : value);
@@ -111,7 +114,7 @@ export async function createPostgresAdapter(configuration: PostgresConfiguration
         get: async (...values) => normalize(await query(statement.sql, parameters(values)))[0],
         all: async (...values) => normalize(await query(statement.sql, parameters(values))),
         run: async (...values) => {
-          const insert = postgresSql(sql, { returningIdentity: true });
+          const insert = postgresSql(sql, { returningIdentity: true, trial });
           const result = await query(insert.sql, parameters(values));
           const rows = normalize(result);
           const inserted = insert.identity ? rows[0]?.[insert.identity] : 0;
@@ -119,7 +122,7 @@ export async function createPostgresAdapter(configuration: PostgresConfiguration
         },
       };
     },
-    exec: async (sql) => { await query(postgresSql(sql).sql); },
+    exec: async (sql) => { await query(postgresSql(sql, { trial }).sql); },
     close: async () => { if (!closed) { closed = true; await pool.end(); } },
   };
   async function transaction<T>(work: () => Promise<T> | T): Promise<T> {
