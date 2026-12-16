@@ -48,3 +48,19 @@ test("device labels distinguish Chromium-based browsers without exposing the who
   assert.equal(sessionDeviceLabel(null), "Browser not identified");
   assert.equal(sessionDeviceLabel("unrecognized-client"), "Unrecognized browser");
 });
+
+import { studioDestination, studioEntry } from "../src/lib/studioEntry.ts";
+
+test("sign-in resumes only a known studio, preserving shared-device mode and the room guide", () => {
+  const hash = "#room?w=6&d=4&split=sixty&unit=m";
+  assert.equal(studioEntry("/design", "?device=shared", hash), "/design?device=shared" + hash);
+  assert.equal(studioEntry("/trial/", "?returnTo=other", ""), "/trial");
+  assert.equal(studioEntry("/design", "?device=shared", "#other"), "/design?device=shared");
+  assert.equal(studioEntry("/dashboard", "", ""), null);
+  for (const target of ["/design", "/trial", "/design?device=shared", "/design" + hash]) {
+    assert.equal(studioDestination(target), target);
+  }
+  for (const target of [undefined, {}, null, "https://example.invalid", "//example.invalid", "/design/../login", "/login", "/design?next=/editor", "/trial#data", "/design#room?" + "x".repeat(257)]) {
+    assert.equal(studioDestination(target), null);
+  }
+});

@@ -1,12 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
 import { verifyTwoFactor } from "../api";
 import { Button, Card, Input } from "../components/ui";
 import { AuthShell } from "./AuthShell";
 
 export function VerifyTwoFactor() {
-  const navigate = useNavigate();
   const { refresh } = useAuth();
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
@@ -19,7 +17,6 @@ export function VerifyTwoFactor() {
     try {
       await verifyTwoFactor(code.trim());
       await refresh({ afterSignIn: true });
-      navigate("/dashboard", { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Verification failed");
     } finally {

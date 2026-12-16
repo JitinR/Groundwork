@@ -1,6 +1,7 @@
 // Run after building both packages. Set GROUNDWORK_PLAYWRIGHT_MODULE to a local Playwright entry.
 // Uses disposable SQLite, synthetic accounts, loopback only and the development mail adapter.
 import assert from 'node:assert/strict';
+import { requireStudioLogin, signInToStudio } from './studio-login.mjs';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
@@ -43,6 +44,16 @@ try {
     page.setDefaultTimeout(10000);
     const btn=name=>page.getByRole('button',{name,exact:true});
     try{
+      await page.goto('/');
+      await page.locator('.header-contact').click();
+      await requireStudioLogin(page);
+      await page.goto('/design?device=shared');
+      await requireStudioLogin(page);
+      await page.goto('/trial');
+      await requireStudioLogin(page);
+      await page.getByRole('link',{name:'Create an account',exact:true}).click();
+      await page.getByRole('link',{name:'Sign in',exact:true}).click();
+      await signInToStudio(page,baseURL,'/trial',{otp:true});
       for(const width of [320,390,768,1280]){
         await page.setViewportSize({width,height:820});
         await page.goto('/trial');
@@ -84,8 +95,19 @@ try {
       await btn("Trial guide").click();
       await page.keyboard.press("Escape");
       const expanded=await roomStudioFlow(page);
+      const me = await (await context.request.get('/api/auth/me')).json();
+      const loggedOut = await context.request.post('/api/auth/logout',{headers:{'X-CSRF-Token':me.csrfToken},data:{}});
+      assert.equal(loggedOut.status(),200);
+      await page.goto('/trial');
+      await requireStudioLogin(page);
+      await page.goto('/workspace-guide.html');
+      const room = await page.locator('#sample-edit').getAttribute('href');
+      assert.ok(room.startsWith('/design#room?'));
+      await page.locator('#sample-edit').click();
+      await signInToStudio(page,baseURL,room);
+      await btn('Create room').waitFor();
       assert.deepEqual(errors,[]);
-      results.push({engine:engine.name(),openMs,consent:true,privacy:true,feedback:true,...expanded});
+      results.push({engine:engine.name(),openMs,requiresLogin:true,otpResume:true,logout:true,roomResume:true,consent:true,privacy:true,feedback:true,...expanded});
     } catch(error) {
       console.error((await page.getByRole("dialog").allTextContents()).join(" ").slice(0,220));
       if(process.env.GROUNDWORK_STUDIO_SCREENSHOTS)await page.screenshot({path:join(process.env.GROUNDWORK_STUDIO_SCREENSHOTS,engine.name()+'-fail.png')});

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../auth";
 import { getCountries, signup, verifyEmail, resendOtp, type CountryOption } from "../api";
 import { Button, Card, Input, Select } from "../components/ui";
@@ -13,7 +13,7 @@ const PASSWORD_RULES = [
 ];
 
 export function Signup() {
-  const navigate = useNavigate();
+  const { state } = useLocation();
   const { refresh } = useAuth();
   const toast = useToast();
   const [email, setEmail] = useState("");
@@ -108,7 +108,6 @@ export function Signup() {
         return;
       }
       await refresh({ afterSignIn: true });
-      navigate("/dashboard", { replace: true });
       toast.push({ title: "Account created", description: "Welcome to Groundwork.", tone: "success" });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Signup failed");
@@ -123,7 +122,6 @@ export function Signup() {
     try {
       const res = await verifyEmail(emailRef.current, code.trim());
       await refresh({ afterSignIn: true });
-      navigate("/dashboard", { replace: true });
       toast.push({
         title: "Email verified",
         description: res.alreadyVerified ? "Account already verified." : "Welcome to Groundwork.",
@@ -283,7 +281,7 @@ export function Signup() {
           </form>
           <p className="mt-6 text-center text-sm text-slate-400">
             Already registered?{" "}
-            <Link to="/login" className="font-semibold text-emerald-400 hover:text-emerald-300">
+            <Link to="/login" state={state} className="font-semibold text-emerald-400 hover:text-emerald-300">
               Sign in
             </Link>
           </p>

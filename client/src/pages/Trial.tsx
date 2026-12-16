@@ -72,7 +72,7 @@ export default function Trial(){
   return <main className="trial-page">
     <header><a href="/">groundwork</a><span>Concept studio / Practice session</span></header>
     <div className="trial-layout">
-      <section><h1>Choose a study</h1><p>Explore a sample plan, make a change and review the result. No account needed.</p>
+      <section><h1>Choose a study</h1><p>Explore a sample plan, make a change and review the result. Your practice drawing stays in this tab.</p>
         <div className="trial-options">{briefs.map((b,i)=><button key={b.id} aria-pressed={brief===b} onClick={()=>select(b)}>
           <span>0{i+1}</span><strong>{b.title}</strong><small>{b.width/1000} × {b.depth/1000} m</small>
         </button>)}</div>

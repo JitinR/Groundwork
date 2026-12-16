@@ -78,7 +78,7 @@ export function AuthShell({ children, stage = "login" }: { children: ReactNode; 
         <div className="auth-perspective-card" aria-hidden="true"><span className="auth-perspective-cross">+</span><span className="auth-micro-label">A DIFFERENT PERSPECTIVE</span><p>Room for<br/><em>possibility.</em></p><small>X 028.6139&nbsp; Y 077.2090</small></div>
         <div className="public-auth-art-foot"><span>GROUNDWORK / POINT-SCAN STUDY</span><span>ARCHITECTURE + INTERIORS</span></div>
       </aside>
-      <div id="auth-form" tabIndex={-1} className={`public-auth-content public-auth-content-${stage}`}><div className="public-auth-progress"><span className="public-status-dot"/><span>{stage === "login" ? "WELCOME TO YOUR WORKSPACE" : stage === "signup" ? "YOUR STUDIO STARTS HERE" : "ONE MORE STEP"}</span></div>{children}<p className="public-auth-footnote"><a href="/privacy.html">Privacy & local data</a> · <a href="/use-and-limitations.html">Use & output limits</a> · <a href="/design">Design without an account</a></p></div>
+      <div id="auth-form" tabIndex={-1} className={`public-auth-content public-auth-content-${stage}`}><div className="public-auth-progress"><span className="public-status-dot"/><span>{stage === "login" ? "WELCOME TO YOUR WORKSPACE" : stage === "signup" ? "YOUR STUDIO STARTS HERE" : "ONE MORE STEP"}</span></div>{children}<p className="public-auth-footnote"><a href="/privacy.html">Privacy & local data</a> · <a href="/use-and-limitations.html">Use & output limits</a></p></div>
     </main>
     <footer className="public-auth-footer"><span>© {new Date().getFullYear()} Groundwork. All considered.</span><span>ARCHITECTURE + INTERIORS</span></footer>
   </div>;

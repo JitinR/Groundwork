@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+
+export async function requireStudioLogin(page) {
+  await page.waitForURL(url => url.pathname === '/login');
+  await page.getByLabel("Email or username", { exact: true }).waitFor();
+  assert.equal(await page.locator('.local-studio, .trial-page').count(), 0);
+  assert.equal(await page.getByText("Design without an account", { exact: true }).count(), 0);
+}
+
+// Use real local signup, email verification and session cookies. Never run on a hosted URL.
+export async function signInToStudio(page, baseURL, target, { email, password, otp = false } = {}) {
+  assert.match(baseURL, /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.equal(new URL(page.url()).origin, baseURL);
+  await requireStudioLogin(page);
+  if (!email) {
+    const setup = await page.context().browser().newContext({ baseURL });
+    try {
+      const username = 'Studio_' + randomBytes(4).toString('hex');
+      email = username + '@example.test';
+      password = 'Studio9!' + randomBytes(18).toString('hex');
+      const signup = await setup.request.post('/api/auth/signup', {
+        data: { username, email, password, confirmPassword: password }
+      });
+      assert.equal(signup.status(), 201);
+      const code = (await signup.json()).devOtp;
+      assert.match(code, /^\d{6}$/);
+      const verified = await setup.request.post('/api/auth/verify-email', { data: { email, code } });
+      assert.equal(verified.status(), 200);
+    } finally { await setup.close(); }
+  }
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  if (otp) await click('Email code');
+  await page.getByLabel('Email or username', { exact: true }).fill(email);
+  if (otp) {
+    const pending = page.waitForResponse(r => r.url() === baseURL + '/api/auth/otp/request');
+    await click('Send me a code');
+    const code = (await (await pending).json()).devOtp;
+    assert.match(code, /^\d{6}$/);
+    await page.getByLabel('6-digit code', { exact: true }).fill(code);
+    await click('Sign in with code');
+  } else {
+    await page.locator('input[autocomplete="current-password"]').fill(password);
+    await click('Sign in');
+  }
+  await page.waitForURL(url => url.href === baseURL + target);
+  const me = await page.request.get('/api/auth/me');
+  assert.equal(me.status(), 200);
+  assert.equal((await me.json()).user.email.toLowerCase(), email.toLowerCase());
+}

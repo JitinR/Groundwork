@@ -1,5 +1,6 @@
-// Built loopback candidate by default. --live-readonly blocks writes in an isolated guest context.
+// Local measurements use a verified account. --live-readonly checks signed-out entry only.
 import assert from 'node:assert/strict';
+import { requireStudioLogin, signInToStudio } from './studio-login.mjs';
 import { randomBytes } from 'node:crypto';
 import { readFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
@@ -56,7 +57,17 @@ try {
       const model = panel("Model explorer");
       const props = panel("Contextual inspector");
       const length = page.getByRole("spinbutton",{name:"Length m",exact:true});
+      if (live) {
+        for (const path of ["/design", "/design?device=shared", "/trial"]) {
+          await page.goto(path);
+          await requireStudioLogin(page);
+          results.push({engine:engine.name(),path,requiresLogin:true});
+        }
+        await guest.close();
+        continue;
+      }
       await page.goto("/design");
+      await signInToStudio(page,baseURL,"/design");
       await model.waitFor();
       await props.waitFor();
       await model.getByText('Interior partition',{exact:true}).click();
@@ -163,7 +174,7 @@ try {
     } finally { await browser.close(); }
   }
   assert.ok(results.length > 0, 'Select a supported browser.');
-  if(process.env.GROUNDWORK_REVIEW_ENGINE !== 'webkit') assert.equal(views.filter(v=>v.emulatedZoom===2).length,14);
+  if(!live && process.env.GROUNDWORK_REVIEW_ENGINE !== 'webkit') assert.equal(views.filter(v=>v.emulatedZoom===2).length,14);
 } finally {
   if (server) await new Promise(resolveClose => server.close(resolveClose));
   if (directory) await rm(directory, { recursive: true, force: true });
