@@ -36,7 +36,7 @@ export class ApiError extends Error {
   }
 }
 
-const HOSTED_REQUEST_MAX_BYTES = 4_000_000;
+import { saveLimit as HOSTED_REQUEST_MAX_BYTES } from "./lib/designLimits";
 
 /** Leave room beneath the hosting platform limit for multipart boundaries and headers. */
 export function assertHostedRequestSize(

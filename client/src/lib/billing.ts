@@ -10,3 +10,7 @@ export function pendingPayPalOrder(payment: PaymentRecord | null, params: URLSea
   if (state === null || state === "approved" && params.get("token") === payment.provider_order_id) return payment.provider_order_id;
   return null;
 }
+
+export function checkoutAvailable(selected:string|undefined,methods:ReadonlyArray<{method:string;provider:string}>,demo:boolean){
+  return !!selected && methods.some(m=>m.method===selected && !!m.provider && (m.provider==="demo")===demo);
+}

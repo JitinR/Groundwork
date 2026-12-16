@@ -2,7 +2,8 @@ import type { Design } from "../types";
 import { validateDocument } from "./cadModel";
 
 const bytes = (s: string) => new TextEncoder().encode(s).byteLength;
-export const saveLimit = 4_000_000;
+import { maxDesignNodes, maxDesignDepth, saveLimit } from "./designLimits";
+export { saveLimit };
 export const recoveryLimit = 32_000_000;
 const format = "groundwork-design-recovery-v1";
 
@@ -12,10 +13,10 @@ export function saveProblem(design: Design, requestBytes: number) {
   let count = 0;
   while (stack.length) {
     const [node,depth] = stack.pop()!;
-    if (++count > 100000 || depth > 64) return "Design exceeds the server complexity limit.";
+    if (++count > maxDesignNodes || depth > maxDesignDepth) return "Design exceeds the server complexity limit.";
     if (node && typeof node === "object") {
       const children = Object.values(node);
-      if (children.length + stack.length + count > 100000) return "Design exceeds the server complexity limit.";
+      if (children.length + stack.length + count > maxDesignNodes) return "Design exceeds the server complexity limit.";
       for (const child of children) stack.push([child,depth+1]);
     }
   }

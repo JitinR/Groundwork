@@ -90,6 +90,11 @@ export interface ConstructionScheduleSettings {
   /** YYYY-MM-DD. Durations and offsets use calendar days, including weekends. */
   startDate?: string;
   baseline?: ConstructionScheduleBaseline;
+  changeLog?: Array<{
+    recordedAt:string; reviewedBy:string; reason:string; action:"capture"|"clear";
+    before?:ConstructionScheduleBaseline; after?:ConstructionScheduleBaseline;
+    phases:ConstructionPhase[]; costChange:number;
+  }>;
 }
 
 export interface CameraWaypoint {

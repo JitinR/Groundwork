@@ -80,6 +80,24 @@ export const CATALOG: CatalogEntry[] = [
     },
   },
   {
+    id: "compact-sofa",
+    name: "Compact sofa",
+    category: "Seating",
+    w: 1800, d: 850, h: 800,
+    defaultColor: "#53796e",
+    build: color => {
+      const fabric = mat(color);
+      return groupOf([
+        { mesh: mesh(box(1800, 850, 300), fabric, 0, 150, 0) },
+        { mesh: mesh(box(1800, 160, 500), fabric, 0, 550, -345) },
+        ...[-1, 1].flatMap(side => [
+          { mesh: mesh(box(120, 690, 300), fabric, side * 840, 450, 80) },
+          { mesh: mesh(box(770, 680, 140), fabric, side * 390, 370, 80) },
+        ]),
+      ]);
+    },
+  },
+  {
     id: "armchair",
     name: "Armchair",
     category: "Seating",
@@ -544,4 +562,11 @@ export function buildFurniture(item: { type: string; color: string; scale: numbe
     }
   });
   return group;
+}
+
+/** Physical bounding envelope. Unknown products have no inferred dimensions. */
+export function furnitureEnvelope(item:FurnitureItem){
+  const entry=catalogEntry(item.type);
+  if(!entry || !Number.isFinite(item.scale) || item.scale<=0)return undefined;
+  return {widthM:entry.w*item.scale/1000,depthM:entry.d*item.scale/1000,heightM:entry.h*item.scale/1000};
 }

@@ -99,3 +99,59 @@ test("D04 recipient PDF locates partition and carries room basis, revision cloud
  assert.match(pdf,/ORIGINAL ROOM OUTSIDE 6000 x 4000 mm . Studio/);
  assert.match(pdf,/SCALE 1:100/);
 });
+import {buildIfcStep,validateIfcStep} from "../src/lib/bim";
+test("D02 authored levels own their objects without a duplicate fallback at datum",()=>{
+ const d=defaultDesign(),levels=[0,3,6].map((elevation,i)=>({id:"L"+i,name:"Floor "+i,elevation,floorHeight:3}));
+ d.cad={version:1,revision:1,levels,authoredRoomShell:true};
+ d.drafts=levels.map(l=>createCadObject("wall",l));
+ const step=buildIfcStep(d);
+ assert.equal(step.match(/=IFCBUILDINGSTOREY\(/g)?.length,3);
+ assert.equal(step.match(/=IFCRELCONTAINEDINSPATIALSTRUCTURE\(/g)?.length,3);
+ assert.ok(validateIfcStep(step).valid);
+ d.drafts.push(createCadObject("wall"));
+ assert.equal(buildIfcStep(d).match(/=IFCBUILDINGSTOREY\(/g)?.length,3);
+});
+import {documentationInventory} from "../src/lib/documentationSchedule";
+test("D03 reconcile catalog envelope, finish and scale with schedule",()=>{
+ const d=defaultDesign();
+ d.furniture=[{id:"bench",type:"compact-sofa",name:"Sofa",scale:1,x:0,z:0,rotationDeg:90,color:"#123456",finish:"satin"}];
+ const record=documentationInventory(d).find(item=>item.id==="bench")!;
+ assert.equal(record.values["width m"],1.8);
+ assert.equal(record.values["depth m"],.85);
+ assert.equal(record.values.material,"satin");
+ assert.match(buildIfcStep(d),/IFCMATERIAL\('satin'/);
+});
+import {calculateConstructionSchedule,recordScheduleChange} from "../src/lib/constructionSchedule";
+import type {ConstructionScheduleSettings} from "../src/types";
+test("O03 preserve baseline, procurement delay and progress snapshot across replacement and clear",()=>{
+ const phases=[{id:"a",name:"Procurement",durationDays:2,start:0,end:50,costEstimate:100,earliestStartDay:0,progressPercent:0},
+ {id:"b",name:"Install",durationDays:2,start:50,end:100,dependsOn:["a"],costEstimate:50}];
+ let settings:ConstructionScheduleSettings={mode:"dependency",startDate:"2026-12-23"};
+ for(const [i,reason] of ["Initial","Procurement delay includes holiday","Reported progress"].entries()){
+   phases[0].earliestStartDay=i?3:0;phases[0].costEstimate=100+i*25;phases[0].progressPercent=25*i;
+   const report=calculateConstructionSchedule(phases,settings);
+   assert.ok(report.valid,report.errors.join());
+   settings=recordScheduleChange(settings,report,phases,"Approval "+i,reason,"capture",new Date(2026,11,20+i).toISOString());
+ }
+ assert.equal(settings.changeLog?.[0].phases[0].progressPercent,0);
+ assert.equal(settings.changeLog?.[1].costChange,25);
+ assert.equal(settings.baseline?.entries[1].startDay,5);
+ const cleared=recordScheduleChange(settings,calculateConstructionSchedule(phases,settings),phases,"Review","Archive","clear",new Date().toISOString());
+ assert.equal(cleared.changeLog?.[3].before?.entries[0].costEstimate,150);
+ assert.equal(cleared.baseline,undefined);
+});
+
+import { MAX_DESIGN_BYTES, validateDesignComplexity } from "../../server/src/designValidation";
+import { saveLimit, maxDesignDepth, maxDesignNodes } from "../src/lib/designLimits";
+test("T02 client preflight and service agree at both sides of complexity limits", () => {
+  assert.equal(saveLimit, MAX_DESIGN_BYTES);
+  const nested = (depth: number) => Array.from({length: depth}).reduce<unknown>(v => [v], 0);
+  for (const [value, valid] of [
+    [nested(maxDesignDepth), true], [nested(maxDesignDepth + 1), false],
+    [Array(maxDesignNodes - 1).fill(0), true], [Array(maxDesignNodes).fill(0), false],
+  ] as const) {
+    assert.equal(!saveProblem(value as ReturnType<typeof defaultDesign>, 100), valid);
+    if (valid) assert.doesNotThrow(() => validateDesignComplexity(value));
+    else assert.throws(() => validateDesignComplexity(value));
+  }
+});

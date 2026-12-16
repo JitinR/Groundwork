@@ -28,3 +28,13 @@ test("PayPal completion binds an approval return to the saved pending order", ()
   assert.equal(pendingPayPalOrder(payment, new URLSearchParams()), "order");
   assert.equal(pendingPayPalOrder({ ...payment, status: "paid" }, new URLSearchParams()), null);
 });
+
+import {checkoutAvailable} from "../src/lib/billing";
+test("C02 unavailable region or mismatched provider cannot start checkout",()=>{
+ const methods=[{method:"card",provider:"demo"}];
+ assert.equal(checkoutAvailable("card",[],false),false);
+ assert.equal(checkoutAvailable("card",methods,false),false);
+ assert.equal(checkoutAvailable("card",methods,true),true);
+ assert.equal(checkoutAvailable("upi",methods,true),false);
+ assert.equal(checkoutAvailable("paypal",[{method:"paypal",provider:"paypal"}],false),true);
+});

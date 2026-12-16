@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ConstructionPhase, ConstructionScheduleSettings, Design, VisualizationSettings } from "../types";
 import { Button } from "./ui";
 import { auditConstructionSchedule, cachedConstructionSchedule } from "../lib/visualization";
-import { captureConstructionBaseline, constructionScheduleCsv, constructionScheduleDayAtTime, constructionScheduleJson, constructionScheduleProgressAtDay } from "../lib/constructionSchedule";
+import { recordScheduleChange, constructionScheduleCsv, constructionScheduleDayAtTime, constructionScheduleJson, constructionScheduleProgressAtDay } from "../lib/constructionSchedule";
 import { download } from "../lib/download";
 
 type NumericPhaseField = "start" | "end" | "durationDays" | "earliestStartDay" | "crewSize" | "costEstimate" | "progressPercent" | "actualCost";
@@ -11,6 +11,8 @@ const format = (number: number) => number.toLocaleString(undefined, { maximumFra
 
 export function ConstructionSchedulePanel({ design, value, onChange }: { design: Design; value: VisualizationSettings; onChange: (next: Design) => void }) {
   const phases = value.phases;
+  const [reviewer,setReviewer]=useState("");
+  const [reason,setReason]=useState("");
   const [editedPhaseId, setEditedPhaseId] = useState<string | null>(null);
   const phaseOptions = phases.slice(0, 1000);
   const phaseOptionIds = new Set(phaseOptions.map((phase) => phase.id));
@@ -40,20 +42,28 @@ export function ConstructionSchedulePanel({ design, value, onChange }: { design:
     const next = Math.max(min, Math.min(max ?? Number.MAX_SAFE_INTEGER, wholeNumber ? Math.round(number) : number));
     updatePhase(phase.id, { [field]: next });
   }} /></label>;
+  const recordBaseline=(action:"capture"|"clear")=>{
+    updateSchedule(recordScheduleChange(schedule,report,phases,reviewer,reason,action,new Date().toISOString()));
+    setReason("");
+  };
   const currentResources = report.resources.find((interval) => interval.startDay <= day && day < interval.endDay);
   return <section aria-label="Construction planning schedule" className="mt-3 max-h-[60vh] space-y-3 overflow-y-auto border-t border-slate-800 pt-3">
     <div className="flex flex-wrap items-end gap-3">
       <label className="text-[10px] text-slate-400">4D timing<select value={schedule.mode} className={inputClass} onChange={(event) => updateSchedule({ mode: event.target.value === "dependency" ? "dependency" : "manual" })}><option value="manual">Manual phase percentages</option><option value="dependency">Calculated dependency dates</option></select></label>
       <label className="text-[10px] text-slate-400">Project start date<input type="date" value={schedule.startDate ?? ""} className={inputClass} onChange={(event) => updateSchedule({ startDate: event.target.value || undefined })} /></label>
       <Button size="sm" variant="secondary" onClick={addPhase} disabled={phases.length >= 1000}>Add phase</Button>
-      <Button size="sm" variant="outline" disabled={!report.valid || !phases.length} onClick={() => {
-        const baseline = captureConstructionBaseline(report, new Date().toISOString());
-        if (baseline) updateSchedule({ baseline });
-      }}>{schedule.baseline ? "Replace baseline" : "Capture baseline"}</Button>
-      {schedule.baseline && <Button size="sm" variant="ghost" onClick={() => updateSchedule({ baseline: undefined })}>Clear baseline</Button>}
+      <label>Review reference<input className={inputClass} value={reviewer} maxLength={100} onChange={e=>setReviewer(e.target.value)}/></label>
+      <label>Change reason<input className={inputClass} value={reason} maxLength={240} onChange={e=>setReason(e.target.value)}/></label>
+      <Button size="sm" variant="outline" disabled={!report.valid || !phases.length || !reviewer.trim() || !reason.trim()} onClick={()=>recordBaseline("capture")}>{schedule.baseline ? "Replace baseline" : "Capture baseline"}</Button>
+      {schedule.baseline && <Button size="sm" variant="ghost" disabled={!reviewer.trim()||!reason.trim()} onClick={()=>recordBaseline("clear")}>Clear baseline</Button>}
       <Button size="sm" variant="outline" disabled={!report.valid || !phases.length} onClick={() => download("construction-schedule.csv", constructionScheduleCsv(report), "text/csv;charset=utf-8")}>Schedule CSV</Button>
       <Button size="sm" variant="outline" onClick={() => download("construction-schedule.json", constructionScheduleJson(report), "application/json")}>Schedule JSON</Button>
     </div>
+    {!!schedule.changeLog?.length && <details><summary>Baseline history ({schedule.changeLog.length})</summary>
+      <p>Recorded review references are user-entered. Keep signed approvals separately.</p>
+      {schedule.changeLog.map((change,i)=><p key={i}>{change.recordedAt} · {change.reviewedBy} · {change.reason} · {change.action} · Cost change {format(change.costChange)}</p>)}
+      <Button type="button" onClick={()=>download("schedule-history.json",JSON.stringify(schedule.changeLog,null,2),"application/json")}>Export review history</Button>
+    </details>}
     <p className="text-[11px] text-slate-400">Finish-to-start dependencies use calendar days, including weekends. Activities begin after every predecessor finishes and after their earliest start offset. Unassigned or deleted-phase model objects remain visible.</p>
     {report.valid && phases.length > 0 && <>
       <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-800 bg-slate-900/60 p-2 sm:grid-cols-4">

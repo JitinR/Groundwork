@@ -2,6 +2,7 @@ import type { Design, DocumentationSchedule, FurnitureItem, MepDesign, Parametri
 import { amenityFootprint, towerMeters } from "./community";
 import { resolveDraft, resolveRoomOpening, resolveTowerOpening } from "./parametric";
 import { cadFootprintArea } from "./cadModel";
+import { furnitureEnvelope } from "./catalog";
 import { quoteCsvCell } from "./csv";
 
 export type ScheduleCell = string | number | boolean;
@@ -38,7 +39,12 @@ export function documentationInventory(design: Design): ScheduleRecord[] {
     records.push({ id, domain, scope, values: cells });
   };
   const furniture = (items: FurnitureItem[], scope: string, level = "") => {
-    for (const item of items) add(item.id, "furniture", scope, "furniture", item.name, { type: item.type, material: item.finish ?? "", scale: finite(item.scale), level, phase: item.phaseId ?? "" });
+    for (const item of items) {
+      const envelope=furnitureEnvelope(item);
+      add(item.id,"furniture",scope,"furniture",item.name,{type:item.type,material:item.finish??"Unspecified",color:item.color,
+        "width m":envelope?.widthM??"", "depth m":envelope?.depthM??"", "height m":envelope?.heightM??"",
+        scale:finite(item.scale),level,phase:item.phaseId??""});
+    }
   };
   const mep = (value: MepDesign | undefined, scope: string) => {
     for (const item of value?.elements ?? []) {

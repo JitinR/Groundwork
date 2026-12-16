@@ -15,7 +15,7 @@ export interface Plan {
 export const PLANS: Record<string, Plan> = {
   free: { id: "free", name: "Free", price: 0, currency: "INR", periodDays: 0, tagline: "1 active project" },
   pro: { id: "pro", name: "Pro", price: 200000, currency: "INR", periodDays: 30, tagline: "Unlimited projects + exports" },
-  studio: { id: "studio", name: "Studio", price: 400000, currency: "INR", periodDays: 30, tagline: "All Pro features + CAD connectors + priority support" },
+  studio: { id: "studio", name: "Studio", price: 400000, currency: "INR", periodDays: 30, tagline: "Project sharing and Pro features. Check service availability before purchase." },
 };
 
 export const PLAN_LIST: Plan[] = [PLANS.pro, PLANS.studio];

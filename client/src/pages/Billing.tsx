@@ -19,9 +19,10 @@ const METHOD_ICONS: Record<string, string> = {
 const PLAN_FEATURES: Record<string, string[]> = {
   free: ["1 active project", "Photo upload", "PNG/PDF preview", "Community support"],
   pro: ["Unlimited projects", "DXF + OBJ + GLB exports", "Bill of materials CSV", "Email support"],
-  studio: ["Everything in Pro", "CAD workflow support (check live availability)", "Client sharing links", "White-label exports", "Priority support"],
+  studio: ["Everything in Pro", "Client sharing links", "CAD conversion depends on service availability"],
 };
 
+import { checkoutAvailable } from "../lib/billing";
 export function Billing() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -42,6 +43,7 @@ export function Billing() {
     try {
       const [p, recs] = await Promise.all([getPlans(), listPayments()]);
       setPlans(p.plans);
+      setSelectedMethod({});
       setMethods(p.methods);
       setIsDemo(p.isDemo);
       setPayments(recs);
@@ -59,7 +61,7 @@ export function Billing() {
 
   const startCheckout = async (plan: Plan) => {
     const method = selectedMethod[plan.id];
-    if (!method) {
+    if (!method || !checkoutAvailable(method,methods,isDemo) || loadError) {
       toast.push({ title: "Choose a payment method", description: "Select UPI, card or PayPal first.", tone: "info" });
       return;
     }
@@ -95,7 +97,7 @@ export function Billing() {
         </>
       } />
 
-      <Card className="p-5"><h2 className="font-semibold">Know what your plan includes</h2><p className="mt-2 text-sm text-slate-300">Account security controls are in Settings. Native CAD conversion, solver execution and rendering depend on configured services; a subscription does not enable an unavailable worker. Check readiness in the relevant workbench.</p><a href="/workspace-guide.html#capabilities" className="mt-2 inline-block text-sm underline">Review supported workflows and output limits</a></Card>
+      <Card className="p-5"><h2 className="font-semibold">Know what your plan includes</h2><p className="mt-2 text-sm text-slate-300">Account security controls are in Settings. Native CAD conversion, solver execution and rendering depend on configured services. Confirm worker availability and any support agreement before purchase. No response time is guaranteed here.</p><a href="/workspace-guide.html#capabilities" className="mt-2 inline-block text-sm underline">Review supported workflows and output limits</a></Card>
 
       {loadError && <Card className="p-5"><p role="alert" className="text-sm text-rose-300">{loadError}</p><Button variant="secondary" className="mt-3" onClick={() => void load()}>Try again</Button></Card>}
       {loading ? (
@@ -161,7 +163,8 @@ export function Billing() {
                           );
                         })}
                       </div>
-                      <Button className="w-full" loading={busy === plan.id} onClick={() => void startCheckout(plan)}>
+                      {!methods.length && <p role="status">Checkout is unavailable for this account and region. No payment can be taken here.</p>}
+                      <Button className="w-full" disabled={!!loadError || !checkoutAvailable(selectedMethod[plan.id],methods,isDemo)} loading={busy === plan.id} onClick={() => void startCheckout(plan)}>
                         Choose {plan.name}
                       </Button>
                     </div>

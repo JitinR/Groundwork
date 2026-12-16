@@ -56,13 +56,19 @@ const home = (revision, moveM) => {
   const name = `two-storey-home-r${revision}`;
   const nextDesign = {
     ...defaultDesign(),
+    furniture: [
+      {id:'chair-001',name:'Armchair',type:'armchair',x:2000,z:0,scale:1,rotationDeg:0,color:'#567890',finish:'matte'},
+      {id:'sofa-001',name:'Compact sofa',type:'compact-sofa',x:0,z:1000,scale:1,rotationDeg:90,color:'#123456',finish:revision===1?'matte':'satin'}
+    ],
     drafts: [groundSlab, groundWall, upperSlab, { ...upperWall, x: 2 + moveM }],
     cad: { version: 1, revision, levels: revision === 1 ? [groundLevel, upperLevel] : [upperLevel, groundLevel] },
   };
   const fixture = {
     name, schema: 'IFC4', units: 'metres', revision, ...(revision > 1 ? { previous: 'two-storey-home-r1' } : {}),
-    storeys: [{ name: 'Coordination level', elevationM: 0 }, { name: 'Ground floor', elevationM: 0 }, { name: 'Upper floor', elevationM: 3.2005 }],
+    storeys: [{ name: 'Ground floor', elevationM: 0 }, { name: 'Upper floor', elevationM: 3.2005 }],
     products: [
+      homeProduct('chair-001','IfcFurnishingElement','Ground floor',[[1.57,2.43],[-.41,.41],[0,.8]],.86*.82*.8,{material:'matte'}),
+      homeProduct('sofa-001','IfcFurnishingElement','Ground floor',[[-.425,.425],[.1,1.9],[0,.8]],1.8*.85*.8,{material:revision===1?'matte':'satin'}),
       homeProduct('home-ground-slab', 'IfcSlab', 'Ground floor', [[-6.096, 6.096], [-3.81, 3.81], [0, .2]], 18.580608, { material: 'Cast concrete' }),
       homeProduct('home-upper-slab', 'IfcSlab', 'Upper floor', [[-6.096, 6.096], [-3.81, 3.81], [3.2005, 3.4005]], 18.580608, { material: 'Cast concrete' }),
       homeProduct('home-entry-wall', 'IfcWall', 'Ground floor', [[-5, 1], [1.41, 1.59], [0, 2.8]], 2.6838, { material: 'Brick', openings: [{ id: 'opening:home-entry-door', fillId: 'home-entry-door', offsetM: -1.2, sillM: 0 }] }),

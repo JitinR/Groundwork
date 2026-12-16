@@ -52,14 +52,14 @@ export default function LocalStudio() {
   }, [open]);
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !(temporary && saved)) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = true;
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  }, [dirty, temporary, saved]);
 
   useEffect(() => {
     if (!recovery || !dirty) return;
@@ -162,13 +162,14 @@ export default function LocalStudio() {
     edit(next);
     setGeneration(n => n + 1);
     setOpen(false);
-    toast.push({ title: "Version opened as a draft", description: "Save locally to replace the working drawing.", tone: "info" });
+    toast.push({ title: "Version opened as a draft", description: temporary ? "Download before leaving this tab." : "Save locally to replace the working drawing.", tone: "info" });
   }
 
   const notice = changed ? "Another tab changed the working drawing. Save your work as a named version, then reload this tab to compare." : "";
   return <main className="local-studio">
     {!open && (notice || problem || recoveryError) && <p role="alert">{notice} {problem} {recoveryError}</p>}
     <CadWorkspace
+      temporary={!!temporary}
       key={generation}
       design={design}
       onChange={edit}
@@ -179,7 +180,7 @@ export default function LocalStudio() {
       remoteRevision={null}
       onSave={save}
       projectControls={<>
-        <button className="cad-button" onClick={() => { refresh(); setOpen(true); }}>Versions</button>
+        <button className="cad-button" aria-haspopup="dialog" onClick={() => { refresh(); setOpen(true); }}>Versions</button>
         <RoomCheck design={design} replace={dirty || saving || changed ? undefined : copy=>{edit(copy);setGeneration(n=>n+1);}}/><RecoveryControl design={design} blocked={dirty || saving || changed} restore={copy=>{edit(copy);setGeneration(n=>n+1);}}/>
         <a className="cad-button" href="/">Home</a>
         <a className="cad-button" href="/dashboard">My projects</a>
@@ -208,7 +209,7 @@ export default function LocalStudio() {
             setRecoveryError("");
             setRecovery(event.target.checked ? recoverySlot() : null);
           }} />
-          <span><strong>Automatic recovery for this tab</strong><br />After an edit pauses, keep one rolling copy in Versions. Save locally still updates the main drawing. Enabling a new session starts a separate copy.</span>
+          <span><strong>Automatic recovery for this tab</strong><br />After an edit pauses, keep one rolling copy in Versions. {temporary ? "All copies disappear on reload." : "Save locally still updates the main drawing. Enabling a new session starts a separate copy."}</span>
         </label>
         <form className="flex items-end gap-2 flex-wrap" onSubmit={event => {
           event.preventDefault();
