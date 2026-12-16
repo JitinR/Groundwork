@@ -8,16 +8,18 @@ Use **Sign out** on the study picker or in the drawing toolbar. Download any per
 
 1. Confirm that the preview commit matches the green CI run and the release file. Check `/api/health` for HTTP 200, `ok: true`, `trial: true`, and `billing: false`. Keep the production address out of invitations.
 2. Use an empty, temporary browser profile. Choose a synthetic study. No client drawings, addresses, confidential material or real payments. This is a schematic exercise. Have qualified professionals review any subsequent real work.
-3. Agree on the facilitator, contact window and response procedure before inviting participants. If nobody is available, use this only for internal rehearsal.
+3. The owner facilitates the first pilot by appointment. Give the participant the date, local time, time zone and private appointment channel beforehand. Support and incident acknowledgement are available in that session only. If the owner is absent, postpone. Do not offer unattended trials or promise after-hours coverage.
 4. Explain that the browser discards the practice drawing when the tab reloads. Downloaded files remain on the device. The optional feedback checkbox starts a record in the current tab. Leave it off to practice without a report. Normal hosting requests and application health checks can still be logged.
 
 ## Facilitator script
 
 Ask the participant to inspect a dimension, carry out the task printed beside their chosen study, then compare versions and recover a local copy. Allow an unaided attempt before offering help. Ask what changed and what they expected to happen. Distinguish a blocked task from one completed with help.
 
-Open **Trial guide** to search help. If feedback was enabled, the participant can discard the record or download a JSON file for review. Nothing in the feedback form sends the file to an operator. Obtain separate permission before collecting it. Exclude personal details and store accepted feedback privately under an agreed deletion date. Close the profile and remove downloads on shared devices after the session.
+Use a participant-controlled device with authorized preview access. Before sign-in, explain that account details, authentication and service logs are separate from private feedback. Ask verbally whether the participant wants to begin. A refusal or withdrawal ends the exercise. Do not collect files, identifying notes, screenshots, screen recordings, names or copies of feedback. No research material is retained by the facilitator.
 
-Stop if unrelated data appears, the site asks for a payment, a save silently loses work, or the participant wants to withdraw. Suspend further sessions on a reproducible loss or privacy issue. Record the exact build, browser, synthetic study and steps without secrets. Reproduce with synthetic inputs, fix, repeat the failing check and review before resuming.
+Feedback is off by default. **Trial guide** offers **Discard feedback and stop recording**. If a participant saves a private copy on their own device, it remains under their control. Discarding the form does not delete downloads. Explain how to sign out and confirm a fresh login is required. If an issue would require identifiable evidence, pause the pilot and reproduce separately with synthetic data.
+
+Stop if unrelated data appears, the site asks for a payment, a save silently loses work, or the participant wants to withdraw. Suspend further sessions on a reproducible loss or privacy issue. For a separately reproduced synthetic issue, record only the build, browser, sample and reproduction steps. Reproduce with synthetic inputs, fix, repeat the failing check and review before resuming.
 
 ## Engineering verification
 

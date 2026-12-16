@@ -51,13 +51,19 @@ try {
       await requireStudioLogin(page);
       await page.goto('/trial');
       await requireStudioLogin(page);
+      const notice=page.getByText(/Taking part in a scheduled trial/);
+      await notice.waitFor();
       await page.getByRole('link',{name:'Create an account',exact:true}).click();
+      await page.waitForURL('**/signup');
+      await notice.waitFor();
       await page.getByRole('link',{name:'Sign in',exact:true}).click();
       await signInToStudio(page,baseURL,'/trial',{otp:true});
       for(const width of [320,390,768,1280]){
         await page.setViewportSize({width,height:820});
         await page.goto('/trial');
         await btn("Open study").waitFor();
+        await page.getByText(/speak to your facilitator/).waitFor();
+        assert.equal(await page.getByRole("checkbox").isChecked(),false);
         await btn("Sign out").click();
         await btn("Stay signed in").click();
         await btn("Open study").waitFor();
@@ -82,6 +88,9 @@ try {
       await page.reload();
       await page.setViewportSize({width:1280,height:820});
       await page.getByRole('button',{name:/Design office/}).click();
+      const requests=[];
+      const observe=request=>requests.push(request);
+      page.on("request",observe);
       await page.getByRole("checkbox").check();
       const start=Date.now();
       await btn('Open study').click();
@@ -91,17 +100,26 @@ try {
       await page.getByText("Work without a mouse",{exact:true}).click();
       await page.getByLabel("Revise the design").selectOption("Blocked");
       await page.getByLabel(/Satisfaction/).fill("6");
-      await page.getByRole("textbox",{name:/What happened/}).fill("Test only");
+      const privateNote="Private-test-"+randomBytes(12).toString("hex");
+      await page.getByRole("textbox",{name:/What happened/}).fill(privateNote);
       const [f]=await Promise.all([page.waitForEvent("download"),btn("Download feedback").click()]);
       const feedback=JSON.parse(await readFile(await f.path(),"utf8"));
       assert.equal(feedback.brief,"office");
       assert.equal(feedback.tasks[1].result,"Blocked");
-      assert.equal(feedback.note,"Test only");
+      assert.equal(feedback.note,privateNote);
+      await page.getByText(/Keep this file private/).waitFor();
       assert.equal(feedback.errors,0);
       await btn("Discard feedback and stop recording").click();
+      await page.getByText(/Recording stopped/).waitFor();
       assert.equal(await btn("Download feedback").count(),0);
       await btn("Continue drawing").click();
       await btn("Trial guide").click();
+      assert.equal(await page.getByRole("textbox",{name:/What happened/}).count(),0);
+      assert.equal(await page.evaluate(note=>[localStorage,sessionStorage].some(store=>
+        Object.values(store).some(value=>value.includes(note))),privateNote),false);
+      page.off("request",observe);
+      assert.ok(requests.every(r=>["GET","HEAD","OPTIONS"].includes(r.method()) &&
+        !r.url().includes(privateNote) && !JSON.stringify(r.headers()).includes(privateNote)));
       await page.keyboard.press("Escape");
       const expanded=await roomStudioFlow(page);
       await btn("Sign out").click();
@@ -130,7 +148,7 @@ try {
       await signInToStudio(page,baseURL,room);
       await btn('Create room').waitFor();
       assert.deepEqual(errors,[]);
-      results.push({engine:engine.name(),openMs,requiresLogin:true,otpResume:true,cancelKeptDrawing:true,logoutRetry:true,logout:true,roomResume:true,consent:true,privacy:true,feedback:true,...expanded});
+      results.push({engine:engine.name(),openMs,requiresLogin:true,otpResume:true,cancelKeptDrawing:true,logoutRetry:true,logout:true,roomResume:true,facilitatedHelp:true,feedbackNoWrites:true,discardConfirmed:true,consent:true,privacy:true,feedback:true,...expanded});
     } catch(error) {
       console.error((await page.getByRole("dialog").allTextContents()).join(" ").slice(0,220));
       if(process.env.GROUNDWORK_STUDIO_SCREENSHOTS)await page.screenshot({path:join(process.env.GROUNDWORK_STUDIO_SCREENSHOTS,engine.name()+'-fail.png')});

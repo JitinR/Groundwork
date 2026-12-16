@@ -58,7 +58,7 @@ export const help=[
   ["Save or recover","Keep in tab lasts until you leave. In Storage, download a recovery file. Keep a copy of current edits before restoring. Files are readable by anyone who can open them."],
   ["Present a design","Client preview shows the ground plan only. Download the unscaled SVG for discussion. Use the project documentation tools for issued sheets."],
   ["Work without a mouse","Use Tab and Shift+Tab, Enter to activate and Escape to close a dialog. Select an object in the explorer and enter numeric dimensions or position."],
-  ["Resolve a blocked task","Keep a recovery file if possible. Open Trial guide, mark the task Blocked and include the step in feedback. Stop if you see another person's data."],
+  ["Resolve a blocked task","Pause the task. During a scheduled session, tell the facilitator what happened without showing private information. Do not send files, passwords or codes."],
 ];
 export function trialReport(brief:Brief, results:Outcome[], elapsedMs:number, errors:number, rating:number, reuse:string, note:string) {
   if (results.length!==tasks.length || !results.every(x=>outcomes.includes(x))) throw Error("Invalid task record");
