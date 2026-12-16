@@ -1,6 +1,6 @@
 # Groundwork practice sessions
 
-Use `/trial` on a protected, verified preview. A facilitator can open a session on an authorized device. Never share the hosting login or the database account. No Groundwork sign-in is required for practice.
+Use `/trial` on a protected, verified preview. A facilitator can open a session on an authorized device. Never share the hosting login or the database account. Every participant must sign in with their own Groundwork account, including for temporary drawings and practice. Sign out after each session.
 
 ## Before a session
 

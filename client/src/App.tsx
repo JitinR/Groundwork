@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useAuth } from "./auth";
+import { studioDestination, studioEntry } from "./lib/studioEntry";
 import { SplashScreen } from "./components/SplashScreen";
 import { Button, Spinner } from "./components/ui";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
@@ -48,11 +49,20 @@ function AuthenticationUnavailable() {
 }
 
 function Protected({ children }: { children: React.ReactNode }) {
-  const { user, status } = useAuth();
+  const { user, status, refresh } = useAuth();
+  const { pathname, search, hash } = useLocation();
+  const returnTo = studioEntry(pathname, search, hash);
+  useEffect(() => {
+    if (!returnTo || !user) return;
+    // A browser history restore can revive a page after the session has ended.
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) void refresh(); };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, [returnTo, user, refresh]);
   if (!user) {
     if (status === "checking") return <FullScreenLoading />;
     if (status === "unavailable") return <AuthenticationUnavailable />;
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" state={returnTo ? { returnTo } : null} replace />;
   }
   // Retain mounted editor state during a failed refresh without exposing private interaction.
   return <>
@@ -64,9 +74,10 @@ function Protected({ children }: { children: React.ReactNode }) {
 
 function PublicOnly({ children }: { children: React.ReactNode }) {
   const { user, status } = useAuth();
+  const { state } = useLocation();
   if (status === "checking") return <FullScreenLoading />;
   if (status === "unavailable") return <AuthenticationUnavailable />;
-  if (user) return <Navigate to="/dashboard" replace />;
+  if (user) return <Navigate to={studioDestination(state?.returnTo) ?? "/dashboard"} replace />;
   return <>{children}</>;
 }
 
@@ -89,8 +100,8 @@ export default function App() {
       <Suspense fallback={<FullScreenLoading />}>
       <Routes>
       <Route path="/" element={<StudioHome />} />
-      <Route path="/trial" element={<Trial />} />
-      <Route path="/design" element={<LocalStudio />} />
+      <Route path="/trial" element={<Protected><Trial /></Protected>} />
+      <Route path="/design" element={<Protected><LocalStudio /></Protected>} />
       <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
       <Route path="/signup" element={<PublicOnly><Signup /></PublicOnly>} />
       <Route path="/verify-2fa" element={<PublicOnly><VerifyTwoFactor /></PublicOnly>} />

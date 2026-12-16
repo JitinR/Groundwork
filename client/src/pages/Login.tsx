@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
 import { login, loginWithOtp, requestOtpLogin } from "../api";
 import { Button, Card, Input } from "../components/ui";
@@ -10,6 +10,7 @@ type LoginMode = "password" | "otp";
 
 export function Login() {
   const navigate = useNavigate();
+  const { state } = useLocation();
   const { refresh } = useAuth();
   const toast = useToast();
   const [mode, setMode] = useState<LoginMode>("password");
@@ -24,11 +25,10 @@ export function Login() {
 
   const finishLogin = async (needsTwoFactor?: boolean) => {
     if (needsTwoFactor) {
-      navigate("/verify-2fa", { replace: true });
+      navigate("/verify-2fa", { replace: true, state });
       return;
     }
     await refresh({ afterSignIn: true });
-    navigate("/dashboard", { replace: true });
   };
 
   const submitPassword = async (e: FormEvent) => {
@@ -112,9 +112,9 @@ export function Login() {
     <AuthShell>
         <Card className="auth-card">
           <h1 className="text-2xl font-bold text-slate-100">Welcome back</h1>
-          <p className="mt-1 text-sm text-slate-400">Sign in to your design studio workspace.</p>
+          <p className="mt-1 text-sm text-slate-400">Sign in to open the studio, including sample plans and browser drawings.</p>
 
-          <p className="my-3 text-sm text-slate-300">New to Groundwork? <Link to="/signup" className="font-semibold text-emerald-400 underline">Create an account</Link> and verify your email before using an email code.</p>
+          <p className="my-3 text-sm text-slate-300">New to Groundwork? <Link to="/signup" state={state} className="font-semibold text-emerald-400 underline">Create an account</Link> and verify your email before using an email code.</p>
           <div className="public-auth-mode" role="group" aria-label="Sign-in method">
             <button
               type="button"
@@ -236,7 +236,7 @@ export function Login() {
             <p className="text-xs text-slate-400">Use the ID supplied by your administrator. Link your existing account from Organizations before your first SSO sign-in.</p>
           </details>
           {mode === "otp" && otpRequested && <p className="mt-4 text-sm text-slate-300">
-            No message? Check spam and confirm this email is registered. For a first visit, <Link to="/signup" className="underline">sign up here</Link>.
+            No message? Check spam and confirm this email is registered. For a first visit, <Link to="/signup" state={state} className="underline">sign up here</Link>.
           </p>}
         </Card>
     </AuthShell>

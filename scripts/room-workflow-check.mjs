@@ -1,6 +1,7 @@
 // Run after building both packages. Set GROUNDWORK_PLAYWRIGHT_MODULE to a local Playwright entry.
 // Uses disposable SQLite, synthetic accounts, loopback only and the development mail adapter.
 import assert from 'node:assert/strict';
+import { signInToStudio } from './studio-login.mjs';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
@@ -66,10 +67,10 @@ try {
       const props = panel("Contextual inspector");
       const length = page.getByRole("spinbutton",{name:"Length m",exact:true});
       await page.goto("/");
-      const shared = page.getByRole("link", {name:"Shared device? Start without saving"});
+      const shared = page.getByRole("link", {name:"Shared device? Sign in for a temporary drawing"});
       await shared.focus();
       await page.keyboard.press("Enter");
-      await page.waitForURL("**/design?device=shared");
+      await signInToStudio(page, baseURL, "/design?device=shared", { email, password: "GroundworkLoopbackProof123" });
       await model.waitFor();
       const keep = btn("Keep in tab");
       await keep.focus();
