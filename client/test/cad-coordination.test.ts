@@ -46,3 +46,28 @@ test("CAD and typed network identities survive project JSON persistence without 
   assert.equal(restored.drafts[0].h, 3.25);
   assert.ok(cadCoordinationScene(restored).meshes.every(mesh => mesh.sourceId));
 });
+
+test("coordination groups by unordered identity and kind without losing any source evidence", async () => {
+  const { coordinationGroups } = await import("../src/lib/coordinationGroups");
+  const item = { a: "a", b: "b:c", meshA: "x", meshB: "y", kind: "coplanar-contact" as const, point: [0,0,1] as [number,number,number] };
+  const inputs = [item, { ...item, a: item.b, b: item.a }, { ...item, kind: "solid-containment" as const },
+    { ...item, a: "a:b", b: "c" }, { ...item, kind: "surface-intersection" as const }];
+  const groups = coordinationGroups(Object.freeze(inputs));
+  assert.deepEqual(groups.map(g => g.findings.length), [1, 1, 2, 1]);
+  assert.equal(groups[0].kind, "solid-containment");
+  assert.deepEqual(groups[2].findings, inputs.slice(0,2));
+  assert.equal(coordinationGroups([]).length, 0);
+  assert.equal(coordinationGroups(Array(120).fill(item))[0].findings.length, 120);
+});
+
+test("measured-room review keeps contacts separate and preserves all mesh findings", async () => {
+  const { coordinationGroups } = await import("../src/lib/coordinationGroups");
+  const { openDrawing } = await import("../src/lib/localDrawing");
+  const { design } = openDrawing(() => ({ getItem: () => null, setItem() {}, length: 0, key: () => null }));
+  const report = detectMeshClashes(cadCoordinationScene(design));
+  const groups = coordinationGroups(report.clashes);
+  assert.ok(report.complete && groups.length > 0 && groups.length < report.clashes.length);
+  assert.equal(groups.flatMap(g => g.findings).length, report.clashes.length);
+  assert.ok(groups.some(g => g.kind === "coplanar-contact"));
+  assert.ok(groups.some(g => g.kind === "surface-intersection"));
+});

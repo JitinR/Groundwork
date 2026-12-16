@@ -12,6 +12,7 @@ const VerifyTwoFactor = lazy(() => import("./pages/VerifyTwoFactor").then((m) =>
 const AuthComplete = lazy(() => import("./pages/AuthComplete").then((m) => ({ default: m.AuthComplete })));
 const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
 const Editor = lazy(() => import("./pages/Editor").then((m) => ({ default: m.Editor })));
+const LocalStudio = lazy(() => import("./pages/LocalStudio"));
 const Audit = lazy(() => import("./pages/Audit").then((m) => ({ default: m.Audit })));
 const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
 const Billing = lazy(() => import("./pages/Billing").then((m) => ({ default: m.Billing })));
@@ -87,6 +88,7 @@ export default function App() {
       <Suspense fallback={<FullScreenLoading />}>
       <Routes>
       <Route path="/" element={<StudioHome />} />
+      <Route path="/design" element={<LocalStudio />} />
       <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
       <Route path="/signup" element={<PublicOnly><Signup /></PublicOnly>} />
       <Route path="/verify-2fa" element={<PublicOnly><VerifyTwoFactor /></PublicOnly>} />

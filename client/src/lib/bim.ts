@@ -2,7 +2,7 @@ import type { BuildingLevel, Design, DraftElement, MepElement, ReviewMarker } fr
 import { resolveDraft, resolveRoomOpening, resolveTowerOpening, parametricIssues } from "./parametric";
 import { amenityFootprint, towerMeters, undergroundParkingBayLayout } from "./community";
 import { engineeringExchangeProvenance, engineeringProvenanceAscii } from "./exchangeProvenance";
-import { cadFootprintArea } from "./cadModel";
+import { cadFootprintArea, cadLevels } from "./cadModel";
 import { quoteCsvCell } from "./csv";
 
 export interface ExchangeEntity {
@@ -38,33 +38,45 @@ function reviewEntity(marker: ReviewMarker): ExchangeEntity {
 }
 
 /** IFC-like exchange for coordination tools. This is JSON, not a standards-compliant IFC file. */
+// Guest drawings can reference the editor's implicit Ground without storing a
+// levels array. Resolve that host so the base offset is applied exactly once.
+function exchangeLevels(design: Design): BuildingLevel[] {
+  if (design.community?.levels?.length) return design.community.levels;
+  if (design.cad?.levels?.length) return design.cad.levels;
+  const levels = cadLevels(design);
+  const drafts = design.community?.drafts ?? design.infra?.drafts ?? design.drafts;
+  return drafts?.some(d => levels.some(l => l.id === d.family?.levelId)) ? levels : [];
+}
+
 export function buildBimExchange(design: Design): string {
   const entities: ExchangeEntity[] = [];
   const room = design.room;
-  entities.push(entity("room", "SPACE", {
-    name: "Room shell",
-    geometry: { kind: "box", xM: room.widthMm / 2000, zM: room.depthMm / 2000, widthM: room.widthMm / 1000, depthM: room.depthMm / 1000, heightM: room.wallHeightMm / 1000 },
-    properties: { wallColor: room.wallColor, floorColor: room.floorColor },
-  }));
-  const roomWidth = room.widthMm / 1000;
-  const roomDepth = room.depthMm / 1000;
-  const roomHeight = room.wallHeightMm / 1000;
-  entities.push(
-    entity("room-slab", "SLAB", {
-      name: "Room floor slab",
-      geometry: { kind: "box", xM: roomWidth / 2, zM: roomDepth / 2, widthM: roomWidth, depthM: roomDepth, heightM: 0.15 },
-      properties: { approximation: "Nominal room floor slab; thickness is an exchange default." },
-    }),
-    entity("room-roof", "ROOF", {
-      name: "Room roof",
-      geometry: { kind: "box", xM: roomWidth / 2, zM: roomDepth / 2, yM: roomHeight, widthM: roomWidth, depthM: roomDepth, heightM: 0.15 },
-      properties: { approximation: "Nominal flat roof; roof build-up and drainage are not modeled." },
-    }),
-    entity("room-wall-north", "WALL", { name: "North wall", geometry: { kind: "box", xM: roomWidth / 2, zM: 0, widthM: roomWidth, depthM: 0.15, heightM: roomHeight } }),
-    entity("room-wall-south", "WALL", { name: "South wall", geometry: { kind: "box", xM: roomWidth / 2, zM: roomDepth, widthM: roomWidth, depthM: 0.15, heightM: roomHeight } }),
-    entity("room-wall-east", "WALL", { name: "East wall", geometry: { kind: "box", xM: roomWidth, zM: roomDepth / 2, widthM: 0.15, depthM: roomDepth, heightM: roomHeight } }),
-    entity("room-wall-west", "WALL", { name: "West wall", geometry: { kind: "box", xM: 0, zM: roomDepth / 2, widthM: 0.15, depthM: roomDepth, heightM: roomHeight } }),
-  );
+  if (!design.cad?.authoredRoomShell || design.community || design.infra) {
+    entities.push(entity("room", "SPACE", {
+      name: "Room shell",
+      geometry: { kind: "box", xM: room.widthMm / 2000, zM: room.depthMm / 2000, widthM: room.widthMm / 1000, depthM: room.depthMm / 1000, heightM: room.wallHeightMm / 1000 },
+      properties: { wallColor: room.wallColor, floorColor: room.floorColor },
+    }));
+    const roomWidth = room.widthMm / 1000;
+    const roomDepth = room.depthMm / 1000;
+    const roomHeight = room.wallHeightMm / 1000;
+    entities.push(
+      entity("room-slab", "SLAB", {
+        name: "Room floor slab",
+        geometry: { kind: "box", xM: roomWidth / 2, zM: roomDepth / 2, widthM: roomWidth, depthM: roomDepth, heightM: 0.15 },
+        properties: { approximation: "Nominal room floor slab; thickness is an exchange default." },
+      }),
+      entity("room-roof", "ROOF", {
+        name: "Room roof",
+        geometry: { kind: "box", xM: roomWidth / 2, zM: roomDepth / 2, yM: roomHeight, widthM: roomWidth, depthM: roomDepth, heightM: 0.15 },
+        properties: { approximation: "Nominal flat roof; roof build-up and drainage are not modeled." },
+      }),
+      entity("room-wall-north", "WALL", { name: "North wall", geometry: { kind: "box", xM: roomWidth / 2, zM: 0, widthM: roomWidth, depthM: 0.15, heightM: roomHeight } }),
+      entity("room-wall-south", "WALL", { name: "South wall", geometry: { kind: "box", xM: roomWidth / 2, zM: roomDepth, widthM: roomWidth, depthM: 0.15, heightM: roomHeight } }),
+      entity("room-wall-east", "WALL", { name: "East wall", geometry: { kind: "box", xM: roomWidth, zM: roomDepth / 2, widthM: 0.15, depthM: roomDepth, heightM: roomHeight } }),
+      entity("room-wall-west", "WALL", { name: "West wall", geometry: { kind: "box", xM: 0, zM: roomDepth / 2, widthM: 0.15, depthM: roomDepth, heightM: roomHeight } }),
+    );
+  }
 
   for (const item of design.furniture) {
     entities.push(entity(item.id, "FURNISHING", {
@@ -97,13 +109,15 @@ export function buildBimExchange(design: Design): string {
     for (const message of parametricIssues(draft, levels)) entities.push(entity(`${draft.id}-validation-${message}`, "VALIDATION", { properties: { sourceId: draft.id, message } }));
   };
   if (!design.community && !design.infra) {
-    for (const draft of design.drafts ?? []) addDraft(draft, design.cad?.levels ?? []);
-    for (const level of design.cad?.levels ?? []) entities.push(entity(level.id, "BUILDING_STOREY", { name: level.name, properties: { elevationM: level.elevation, floorHeightM: level.floorHeight } }));
+    const levels = exchangeLevels(design);
+    for (const draft of design.drafts ?? []) addDraft(draft, levels);
+    for (const level of levels) entities.push(entity(level.id, "BUILDING_STOREY", { name: level.name, properties: { elevationM: level.elevation, floorHeightM: level.floorHeight } }));
   }
 
   for (const c of [design.community, design.infra]) {
     if (!c) continue;
-    for (const draft of c.drafts ?? []) addDraft(draft, "levels" in c && c.levels?.length ? c.levels : design.cad?.levels ?? []);
+    const levels = exchangeLevels(design);
+    for (const draft of c.drafts ?? []) addDraft(draft, levels);
     if ("amenities" in c) {
       for (const amenity of c.amenities) {
         const footprint = amenityFootprint(amenity);
@@ -595,7 +609,7 @@ export function buildIfcStep(design: Design): string {
     return storey;
   };
   ensureStorey("default", "Coordination level", 0);
-  for (const level of design.community?.levels?.length ? design.community.levels : design.cad?.levels ?? []) ensureStorey(level.id, level.name, level.elevation);
+  for (const level of exchangeLevels(design)) ensureStorey(level.id, level.name, level.elevation);
 
   const measure = (value: unknown) => Math.max(0, Number(value) || 0);
   const dimensions = (item: ExchangeEntity) => {
@@ -636,7 +650,7 @@ export function buildIfcStep(design: Design): string {
     }
     return add("IFCPRODUCTDEFINITIONSHAPE", `$,$,(${representations.map((id) => `#${id}`).join(",")})`);
   };
-  const pset = (product: number, item: ExchangeEntity, dims: { width: number; depth: number; height: number }) => {
+  const sourceProperties = (product: number, item: ExchangeEntity) => {
     const values = [
       `IFCPROPERTYSINGLEVALUE('SourceId',$,IFCLABEL(${ifcText(item.id)}),$)`,
       `IFCPROPERTYSINGLEVALUE('SourceType',$,IFCLABEL(${ifcText(item.type)}),$)`,
@@ -647,6 +661,9 @@ export function buildIfcStep(design: Design): string {
     const propertyIds = values.map((value) => add("IFCPROPERTYSINGLEVALUE", value.slice(value.indexOf("(") + 1, -1)));
     const definition = add("IFCPROPERTYSET", `'${guid(`pset:${item.id}`)}',#${history},'Groundwork Source',$,(${propertyIds.map((id) => `#${id}`).join(",")})`, `pset:${item.id}`);
     add("IFCRELDEFINESBYPROPERTIES", `'${guid(`pset-rel:${item.id}`)}',#${history},'Source properties',$,(#${product}),#${definition}`, `pset-rel:${item.id}`);
+  };
+  const pset = (product: number, item: ExchangeEntity, dims: { width: number; depth: number; height: number }) => {
+    sourceProperties(product, item);
     const quantityNumber = (value: number) => item.type.startsWith("DRAFT_") ? value.toFixed(6) : number(value).toFixed(3);
     const grossVolume = typeof item.properties?.grossVolumeM3 === "number" ? item.properties.grossVolumeM3 : item.geometry?.kind === "cylinder" ? Math.PI * dims.width ** 2 / 4 * dims.height : dims.width * dims.depth * dims.height;
     const quantities = [
@@ -705,7 +722,12 @@ export function buildIfcStep(design: Design): string {
     add("IFCGRID", `'${guid(`grid:${item.id}`)}',#${history},${ifcText(item.name ?? item.id)},$,$,#${buildingPlacement},$,$,(#${axis}),(#${reference}),$,.RECTANGULAR.`, `grid:${item.id}`);
   }
   for (const item of exchange.entities) {
-    if (item.type === "GRID_AXIS" || item.type === "BUILDING_STOREY") continue;
+    if (item.type === "GRID_AXIS") continue;
+    if (item.type === "BUILDING_STOREY") {
+      const level = storeys.get(item.id);
+      if (level) sourceProperties(level.id, item);
+      continue;
+    }
     const geometry = item.geometry ?? {};
     const floor = Number(geometry.floor ?? item.properties?.floor ?? 0);
     const key = item.levelId || (floor ? `tower-floor-${floor}` : "default");
@@ -796,4 +818,3 @@ export function buildBimScheduleCsv(design: Design): string {
   }
   return rows.join("\n") + "\n";
 }
-

@@ -357,10 +357,11 @@ export async function listProjects(): Promise<Project[]> {
   return res.projects;
 }
 
-export function createProject(name: string, projectType: string = "house") {
+export function createProject(name: string, projectType: string = "house", fromBrowser?: { designData: string; accountId: string }) {
   return request<Project>("/api/projects", {
     method: "POST",
-    body: JSON.stringify({ name, projectType }),
+    headers: fromBrowser ? { "X-Groundwork-Account": fromBrowser.accountId } : undefined,
+    body: JSON.stringify({ name, projectType, designData: fromBrowser?.designData }),
   });
 }
 

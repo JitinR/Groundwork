@@ -95,6 +95,27 @@ const reviewDesign = {
     furniture: [],
 };
 
+test("creates an account-bound browser drawing as one encrypted project at revision one", async () => {
+    const owner = await signInReviewer("browser");
+    const send = (design: unknown, id = owner.userId) => {
+        const init = jsonInit("POST", { name: "Browser copy", projectType: "house", designData: JSON.stringify(design) }, owner.csrf);
+        return owner.client.json<{ id: string; revision: number }>("/api/projects", { ...init, headers: { ...init.headers, "X-Groundwork-Account": id } });
+    };
+    assert.equal((await send(reviewDesign, "changed")).response.status, 409);
+    assert.equal((await send({})).response.status, 400);
+    const result = await send(reviewDesign);
+    assert.equal(result.response.status, 201);
+    assert.equal(result.body.revision, 1);
+    const opened = await owner.client.json<{ design: unknown; widthMm: number; depthMm: number }>("/api/projects/" + result.body.id);
+    assert.deepEqual(opened.body.design, reviewDesign);
+    assert.equal(opened.body.widthMm, 4200);
+    assert.equal(opened.body.depthMm, 3600);
+    const { db } = await import("../src/db.js");
+    const row = await db.prepare("SELECT design_data FROM projects WHERE id=?").get(result.body.id) as { design_data: string };
+    assert.ok(!row.design_data.includes("widthMm"));
+    assert.equal((await send(reviewDesign)).response.status, 403);
+});
+
 test("blocks review links and decisions for revisions without a saved design", async () => {
     const { sha256Hex } = await import("../src/crypto.js");
     const { sealShareSnapshot } = await import("../src/projectShareSnapshot.js");

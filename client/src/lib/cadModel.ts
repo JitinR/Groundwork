@@ -171,7 +171,7 @@ export function validateCadObject(object: DraftElement, levels: BuildingLevel[] 
   }
 }
 
-function validateDocument(next: Design): void {
+export function validateDocument(next: Design): void {
   if (!next || next.version !== 1 || !next.room || !Array.isArray(next.furniture)) throw new Error("Invalid project document; existing room and furniture data must be preserved.");
   const levels = cadLevels(next), levelIds = new Set<string>();
   for (const level of levels) {
@@ -214,7 +214,7 @@ export type CadCommand = Revisioned & (
   | { type: "modify"; id: string; patch: Partial<DraftElement> }
   | { type: "delete"; ids: string[] }
   | { type: "duplicate"; ids: string[]; offset?: CadVec3 }
-  | { type: "batch"; commands: CadCommand[] }
+  | { type: "batch"; commands: CadCommand[]; authoredRoomShell?: true }
   | { type: "replace"; next: Design }
   | { type: "record-analysis"; record: CadAnalysisRecord }
 );
@@ -225,7 +225,9 @@ function applyRaw(design: Design, command: CadCommand, depth = 0): Design {
   const objects = cadObjects(design);
   if (command.type === "batch") {
     if (command.commands.length > 1000) throw new Error("Command batch is too large.");
-    return command.commands.reduce((next, child) => applyRaw(next, child, depth + 1), design);
+    const result = command.commands.reduce((next, child) => applyRaw(next, child, depth + 1), design);
+    if (!command.authoredRoomShell) return result;
+    return { ...result, cad: { ...result.cad, version: 1, revision: result.cad?.revision ?? 0, authoredRoomShell: true } };
   }
   if (command.type === "replace") return clone(command.next);
   if (command.type === "create") { if (objects.some(item => item.id === command.object.id)) throw new Error("An object with that ID already exists."); return setCadObjects(design, [...objects, clone(command.object)]); }

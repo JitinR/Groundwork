@@ -148,3 +148,60 @@ client` runs geometry, topology, coordination and exchange regression tests.
 See [verification evidence](CAD-VERIFICATION.md) for the tested workflows and limits.
 Production release uses the existing exact-commit CI release gate and Vercel setup.
 No paid services or new environment secrets are required for these CAD features.
+
+## Comparing options before sign-in
+
+On /design, Save locally updates one working drawing on this browser profile.
+Versions → Keep version saves a separate named copy without replacing it.
+Opening a version keeps any dirty draft first. Saving after a restore is explicit.
+If another tab has saved, keep the current edits as a version, reload, then
+compare or open that version. Web Locks serialize writes when available.
+On older browsers, simultaneous saves can race. Browser data is device-local,
+visible to other users of the profile and subject to quota and site-data deletion.
+
+Compare ZIP pairs the named option A with the current option B. Each has a
+review PDF, all-level DXF and coordination IFC. Read comparison.txt and verify
+the SHA-256 values in manifest.json before delivery. Counts compare authored
+CAD objects by ID. Schedules, external references and other non-object changes
+require separate review. The local package carries no formal approval.
+
+To move a working drawing into an account, save locally, sign in and use
+My projects → New project → Use browser drawing. Check the destination account.
+This creates a new encrypted interior project at revision 1. It leaves the
+browser copy and named versions in place. The normal project quota applies.
+
+### Guest editing and recovery
+
+Guided mode keeps wall and slab tools, plan and 3D switching, selection, exact
+dimensions and exports in reach. Full tools restores the discipline selector.
+On compact screens Model and Properties stay visible while camera controls
+scroll. Opening one side closes the other. Returning to the canvas preserves
+the selection.
+
+Optional automatic recovery keeps a browser-local version per enabled session
+after an 800 ms edit pause or a page hide. It never advances the main drawing
+or uploads a project. A full or unavailable browser store stops recovery and
+shows an alert. Save locally before leaving. Clearing site data removes copies.
+
+Versions → Continue on another device downloads the current room drawing as an
+unencrypted transfer file, including unsaved edits. It excludes the version
+library. Import it through New project in a signed-in workspace. The client
+checks format, size (3 MB), geometry and SHA-256. The checksum detects damage
+and provides no guarantee of authorship. Use files from trusted sources. The
+server revalidates the project, account and quota before creating a new copy.
+
+### Review
+
+Physical review groups mesh findings by unordered source IDs and kind. Each
+group retains its mesh references and approximate model coordinates. Filtering
+contacts changes the displayed list only. The locations are diagnostic hints.
+They do not establish the need for a penetration or a design change.
+
+Docs / exports offers missing plan sheets for levels with visible hosted CAD
+geometry. Existing views keep their scales. A centre section requires an
+explicit choice and an intersection. Check cut direction and sheet fit.
+
+With both packages built and GROUNDWORK_PLAYWRIGHT_MODULE set to the installed
+Playwright entry, run `node scripts/room-workflow-check.mjs` with local Chromium
+and WebKit available. Set GROUNDWORK_REVIEW_EVIDENCE to write the result.
+The test uses loopback, disposable synthetic accounts and simulated email.

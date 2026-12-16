@@ -1078,6 +1078,8 @@ export interface CadAnalysisRecord {
 }
 
 export interface CadWorkspaceState {
+  /** The authored CAD walls and slab replace the nominal room envelope in exchanges. */
+  authoredRoomShell?: boolean;
   version: 1;
   revision: number;
   levels?: BuildingLevel[];
@@ -1132,4 +1134,3 @@ export function defaultDesign(): Design {
     mep: { version: 1, enabled: true, elements: [] },
   };
 }
-
