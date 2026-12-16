@@ -58,10 +58,14 @@ try {
         await page.setViewportSize({width,height:820});
         await page.goto('/trial');
         await btn("Open study").waitFor();
+        await btn("Sign out").click();
+        await btn("Stay signed in").click();
+        await btn("Open study").waitFor();
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth || document.querySelector('.trial-page').scrollWidth>innerWidth),false);
         if(process.env.GROUNDWORK_STUDIO_SCREENSHOTS && [390,1280].includes(width))
           await page.screenshot({path:join(process.env.GROUNDWORK_STUDIO_SCREENSHOTS,engine.name()+width+'-trial.png')});
       }
+      await page.setViewportSize({width:390,height:844});
       await btn('Open study').click();
       await btn('Continue drawing').waitFor();
       assert.equal(await btn("Download feedback").count(),0);
@@ -71,7 +75,12 @@ try {
       await btn("Keep in tab").click();
       await page.getByText("Only in memory",{exact:true}).waitFor();
       assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.includes("local-studio"))),false);
+      await btn("Sign out").click();
+      await page.getByText(/Signing out clears this practice drawing/).waitFor();
+      await btn("Stay signed in").click();
+      await page.getByText("Only in memory",{exact:true}).waitFor();
       await page.reload();
+      await page.setViewportSize({width:1280,height:820});
       await page.getByRole('button',{name:/Design office/}).click();
       await page.getByRole("checkbox").check();
       const start=Date.now();
@@ -95,9 +104,23 @@ try {
       await btn("Trial guide").click();
       await page.keyboard.press("Escape");
       const expanded=await roomStudioFlow(page);
-      const me = await (await context.request.get('/api/auth/me')).json();
-      const loggedOut = await context.request.post('/api/auth/logout',{headers:{'X-CSRF-Token':me.csrfToken},data:{}});
-      assert.equal(loggedOut.status(),200);
+      await btn("Sign out").click();
+      await page.getByText(/Local studio drawings and versions are separate/).waitFor();
+      await btn("Stay signed in").click();
+      await page.goto('/trial');
+      await page.setViewportSize({width:390,height:844});
+      await btn("Open study").click();
+      await btn("Continue drawing").click();
+      await btn("Sign out").click();
+      await page.route("**/api/auth/logout", route => route.fulfill({status:503,json:{error:"Unavailable"}}));
+      await btn("Keep local data & sign out").click();
+      await page.getByRole("dialog").getByRole("alert").filter({hasText:/Sign-out was not confirmed/}).waitFor();
+      assert.equal((await context.request.get('/api/auth/me')).status(),200);
+      await page.unroute("**/api/auth/logout");
+      await btn("Retry sign-out").click();
+      await requireStudioLogin(page);
+      assert.equal((await context.request.get('/api/auth/me')).status(),401);
+      assert.equal((await context.request.get('/api/projects')).status(),401);
       await page.goto('/trial');
       await requireStudioLogin(page);
       await page.goto('/workspace-guide.html');
@@ -107,7 +130,7 @@ try {
       await signInToStudio(page,baseURL,room);
       await btn('Create room').waitFor();
       assert.deepEqual(errors,[]);
-      results.push({engine:engine.name(),openMs,requiresLogin:true,otpResume:true,logout:true,roomResume:true,consent:true,privacy:true,feedback:true,...expanded});
+      results.push({engine:engine.name(),openMs,requiresLogin:true,otpResume:true,cancelKeptDrawing:true,logoutRetry:true,logout:true,roomResume:true,consent:true,privacy:true,feedback:true,...expanded});
     } catch(error) {
       console.error((await page.getByRole("dialog").allTextContents()).join(" ").slice(0,220));
       if(process.env.GROUNDWORK_STUDIO_SCREENSHOTS)await page.screenshot({path:join(process.env.GROUNDWORK_STUDIO_SCREENSHOTS,engine.name()+'-fail.png')});
