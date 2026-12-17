@@ -9,7 +9,8 @@ function readMotionPreference(): boolean {
 }
 
 export function AuthShell({ children, stage = "login" }: { children: ReactNode; stage?: "login" | "signup" | "verify" }) {
-  const trialEntry = useLocation().state?.returnTo === "/trial";
+  const destination = useLocation().state?.returnTo;
+  const trialEntry = destination === "/trial" || (typeof destination === "string" && destination.startsWith("/trial#group="));
   const [motionRequested, setMotionRequested] = useState(readMotionPreference);
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const motionEnabled = motionRequested && !reducedMotion;

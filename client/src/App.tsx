@@ -13,6 +13,7 @@ const VerifyTwoFactor = lazy(() => import("./pages/VerifyTwoFactor").then((m) =>
 const AuthComplete = lazy(() => import("./pages/AuthComplete").then((m) => ({ default: m.AuthComplete })));
 const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
 const Editor = lazy(() => import("./pages/Editor").then((m) => ({ default: m.Editor })));
+const TrialMonitor = lazy(() => import("./pages/TrialMonitor"));
 const Trial = lazy(() => import("./pages/Trial"));
 const LocalStudio = lazy(() => import("./pages/LocalStudio"));
 const Audit = lazy(() => import("./pages/Audit").then((m) => ({ default: m.Audit })));
@@ -101,6 +102,7 @@ export default function App() {
       <Suspense fallback={<FullScreenLoading />}>
       <Routes>
       <Route path="/" element={<StudioHome />} />
+      <Route path="/trial/monitor" element={<Protected><TrialMonitor /></Protected>} />
       <Route path="/trial" element={<Protected><Trial /></Protected>} />
       <Route path="/design" element={<Protected><LocalStudio /></Protected>} />
       <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />

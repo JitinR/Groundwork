@@ -1,3 +1,6 @@
+import { useLocation } from "react-router-dom";
+import { useAuth } from "../auth";
+import { useTrialPresence } from "../lib/trialPresence";
 import { StudioSignOut } from "../components/StudioSignOut";
 import {useEffect,useState} from "react";
 import {briefs,study,help,tasks,outcomes,trialReport,type Brief,type Outcome} from "../lib/trial";
@@ -78,12 +81,28 @@ export default function Trial(){
   const [record,consent]=useState(false);
   const [session,start]=useState<Session>();
   const [open,setOpen]=useState(true);
+  const { user } = useAuth();
+  const group = /^#group=([0-9a-f]{32})$/.exec(useLocation().hash)?.[1];
+  const presence = useTrialPresence(Boolean(session && !open));
+  if (!session && user?.trial && group && !presence.joined) return <main className="trial-page">
+    <header><a href="/">groundwork</a><span>Group practice</span><StudioSignOut mode="picker" /></header>
+    <div className="trial-layout">
+      <section><h1>Join the group</h1><p>Your facilitator sees counts of signed-in accounts, visible editors and recent edits. Use a separate account for each participant.</p></section>
+      <section className="trial-detail"><h2>What you share</h2>
+        <p>Joining links this session to the group. Groundwork records the time your editor was visible and when you made a change. Drawings, files and feedback stay private.</p>
+        <p>The group closes after two hours or when the facilitator ends it. You can sign out at any time.</p>
+        {presence.problem && <p role="alert">{presence.problem}</p>}
+        <button className="trial-start" disabled={presence.busy} onClick={()=>void presence.join(group)}>{presence.busy ? "Joining…" : "Join monitored session"}</button>
+        <a href="/trial">Practice without group monitoring</a>
+      </section>
+    </div>
+  </main>;
   if(session)return <>
-    <LocalStudio trial={session.design} guide={<button className="cad-button" aria-haspopup="dialog" onClick={()=>setOpen(true)}>Trial guide</button>}/>
+    <LocalStudio trial={session.design} onTrialEdit={presence.edited} guide={<>{presence.problem && <span role="status">{presence.problem}</span>}<button className="cad-button" aria-haspopup="dialog" onClick={()=>setOpen(true)}>Trial guide</button></>}/>
     <Guide session={session} open={open} setOpen={setOpen}/>
   </>;
   return <main className="trial-page">
-    <header><a href="/">groundwork</a><span>Practice session</span><StudioSignOut mode="picker" /></header>
+    <header><a href="/">groundwork</a><span>{presence.joined ? "Group monitoring on" : "Practice session"}</span><StudioSignOut mode="picker" /></header>
     <div className="trial-layout">
       <section><h1>Choose a study</h1><p>Explore a sample plan, make a change and review the result. Your practice drawing stays in this tab.</p>
         <div className="trial-options">{briefs.map((b,i)=><button key={b.id} aria-pressed={brief===b} onClick={()=>select(b)}>

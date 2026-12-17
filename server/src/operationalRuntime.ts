@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { MAIL } from "./config.js";
+import { DATABASE, MAIL } from "./config.js";
 import { db, now, withTransaction } from "./db.js";
 import { sendMail, type MailResult } from "./mailer.js";
 import { withoutTelemetry, type RequestTelemetry } from "./telemetry.js";
@@ -46,7 +46,7 @@ export async function persistRequestTelemetry(record: RequestTelemetry): Promise
     buckets[index < 0 ? buckets.length - 1 : index] += 1;
     await db.prepare("INSERT INTO runtime_request_metrics(bucket_start,route,method,status_group,request_count,duration_sum_ms,duration_max_ms,histogram_json) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(bucket_start,route,method,status_group) DO UPDATE SET request_count=excluded.request_count,duration_sum_ms=excluded.duration_sum_ms,duration_max_ms=excluded.duration_max_ms,histogram_json=excluded.histogram_json")
       .run(bucket, record.route, record.method, group, (existing?.request_count ?? 0) + 1, (existing?.duration_sum_ms ?? 0) + record.durationMs, Math.max(existing?.duration_max_ms ?? 0, record.durationMs), JSON.stringify(buckets));
-    const sampled = record.status >= 500 || record.durationMs >= 1000 || randomInt(10000) < setting("TRACE_SAMPLE_PERCENT", 1, 0, 100) * 100;
+    const sampled = (DATABASE.trial && record.status === 429) || record.status >= 500 || record.durationMs >= 1000 || randomInt(10000) < setting("TRACE_SAMPLE_PERCENT", 1, 0, 100) * 100;
     if (sampled) {
       const spans = record.spans.slice(0, 64).filter((span) => /^[a-z][a-z0-9_.:-]{0,63}$/.test(span.name) && Number.isFinite(span.durationMs) && span.durationMs >= 0)
         .map((span) => ({ name: span.name, durationMs: Math.min(span.durationMs, 86400000), failed: span.failed === true,
@@ -58,6 +58,10 @@ export async function persistRequestTelemetry(record: RequestTelemetry): Promise
     }
     const pruned = await db.prepare("SELECT value FROM operational_state WHERE key='telemetry.pruned_at'").get() as { value: string } | undefined;
     if (!pruned || Number(pruned.value) < bucket) {
+      if (DATABASE.trial) {
+        await db.prepare("DELETE FROM operational_state WHERE key LIKE 'trial.watch.%' AND updated_at<=?").run(timestamp - 7200);
+        await db.prepare("DELETE FROM operational_state WHERE key LIKE 'trial.watch.member.%' AND NOT EXISTS (SELECT 1 FROM operational_state WHERE key='trial.watch.current')").run();
+      }
       await db.prepare("DELETE FROM runtime_request_metrics WHERE bucket_start<?").run(timestamp - RETENTION_SECONDS);
       await db.prepare("DELETE FROM runtime_traces WHERE created_at<?").run(timestamp - RETENTION_SECONDS);
       await db.prepare("DELETE FROM runtime_traces WHERE request_id IN (SELECT request_id FROM runtime_traces ORDER BY created_at DESC,request_id DESC LIMIT 2147483647 OFFSET 20000)").run();

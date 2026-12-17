@@ -1,6 +1,6 @@
 // Synthetic API exercise. No remote target, mail delivery, deployment secrets or external data.
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -36,6 +36,7 @@ for (const key of Object.keys(process.env)) {
 }
 const directory = await mkdtemp(join(tmpdir(), 'groundwork-cohort-'));
 Object.assign(process.env, {
+  GROUNDWORK_TRIAL_MONITOR_OWNER_SHA256: createHash('sha256').update('facilitator@example.invalid').digest('hex'),
   NODE_ENV: 'test', GROUNDWORK_TRIAL: '1', GROUNDWORK_DATA_DIR: directory, BIND_HOST: '127.0.0.1',
   MASTER_KEY: randomBytes(32).toString('base64'), PAYMENTS_MODE: 'disabled', GROUNDWORK_DEV_OTP: '1',
   MAIL_PROVIDER: 'console', DATABASE_PROVIDER: postgres ? 'supabase' : 'sqlite', DATABASE_POOL_MAX: '2',
@@ -69,8 +70,7 @@ const percentile = (values, quantile) =>
 async function exercise(base) {
   const { study, briefs } = await import('../client/src/lib/trial.ts');
   const times = [], phases = {};
-  const participants = Array.from({ length: size }, (_, i) => {
-    const email = 'qa_' + i + '@example.invalid';
+  function client(i, email = 'qa_' + i + '@example.invalid') {
     const password = 'Trial-' + randomBytes(18).toString('hex') + '-1';
     const cookies = new Map();
     let csrf = '';
@@ -93,7 +93,21 @@ async function exercise(base) {
       return data;
     }
     return { call, email, password, design: JSON.stringify(study(briefs[i % briefs.length])) };
-  });
+  }
+  const participants = Array.from({ length: size }, (_, i) => client(i));
+  const host = client(0, 'facilitator@example.invalid');
+  const monitor = '/trial-monitor/';
+  const summary = async () => (await host.call('GET', monitor + 'summary', 200)).run;
+  await host.call('GET', monitor + 'summary', 401);
+  const verify = await host.call('POST','/auth/signup',201,{email:host.email, password:host.password, confirmPassword:host.password});
+  await host.call('POST','/auth/verify-email',200,{email:host.email,code:verify.devOtp});
+  assert.equal(await summary(), null);
+  await host.call('POST', monitor + 'start', 201, {});
+  await host.call('POST', monitor + 'start', 409, {});
+  const { group } = await summary();
+  assert.ok(/^[a-f0-9]{32}$/.test(group));
+  await host.call('POST',monitor+'pulse',403,{group,event:'join'});
+  times.length = 0;
   const started = performance.now();
   async function phase(name, action) {
     const before = times.length;
@@ -135,12 +149,33 @@ async function exercise(base) {
     const { user } = await p.call('GET', '/auth/me', 200);
     assert.ok(user.id === p.id);
   });
+  const participant = participants[0];
+  const pulse = (p, event, status = 200, extra = {}) => p.call('POST', monitor + 'pulse',status,{group,event,...extra});
+  await participant.call('GET', monitor + 'summary', 403);
+  await participant.call('POST', monitor + 'start', 403, {});
+  await participant.call('POST', monitor + 'end', 403, {group});
+  await pulse(participant,'edit',410);
+  await pulse(participant,'join',410,{group:'f'.repeat(32)});
+  await pulse(participant,'join',400,{drawing:'rejected'});
+  await phase('join', p => pulse(p,'join'));
+  await pulse(participant,'join');
+  assert.equal((await summary()).joined,size);
+  await phase('openEditor', p => pulse(p,'visible'));
+  const initial = await summary();
+  assert.equal(initial.fresh,size);
+  assert.equal(initial.visible,size);
+  assert.equal(initial.working,0);
   await phase('create', async p => {
     const project = await p.call('POST', '/projects', 201, { name: 'Practice', projectType: 'house' });
     assert.ok(project.id);
     p.path = '/projects/' + project.id;
   });
   await phase('save', p => p.call('PATCH', p.path, 200, { designData: p.design, baseRevision: 0 }));
+  await phase('edited', p => pulse(p,'edit'));
+  const live = await summary();
+  assert.equal(live.working,size);
+  assert.equal(live.edited,size);
+  assert.ok(!JSON.stringify(live).includes('example.invalid'));
   await phase('reopen', async p => {
     const project = await p.call('GET', p.path, 200);
     assert.ok(project.accountId === p.id);
@@ -150,9 +185,16 @@ async function exercise(base) {
   await phase('logout', p => p.call('POST', '/auth/logout', 200, {}));
   await phase('signedOutAgain', p => p.call('GET', '/auth/me', 401));
   await phase('privateAfterLogout', p => p.call('GET', p.path, 401));
+  const closed = await summary();
+  assert.equal(closed.signedIn,0);
+  assert.equal(closed.working,0);
+  assert.equal(closed.departed,size);
+  await host.call('POST',monitor+'end',409,{group:'f'.repeat(32)});
+  await host.call('POST',monitor+'end',200,{group});
+  assert.equal(await summary(),null);
   process.stdout.write('GROUNDWORK_TRIAL_RESULT ' + JSON.stringify({
     users: size, database: postgres ? 'PostgreSQL 17' : 'SQLite', sharedIP: true, syntheticMail: true,
-    requests: times.length, errors: 0, elapsedMs: Math.round(performance.now() - started),
+    monitored:live.working, remaining:closed.signedIn, requests: times.length, errors: 0, elapsedMs: Math.round(performance.now() - started),
     p95Ms: percentile(times, .95), p99Ms: percentile(times, .99), phaseP95Ms: phases,
   }) + '\n');
 }

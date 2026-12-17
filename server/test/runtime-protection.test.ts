@@ -89,3 +89,25 @@ test("trial rate limits share the network only for public traffic and reserve lo
     assert.equal(await call("", "/auth/otp/verify", "POST"), 200);
   } finally { Date.now = original; }
 });
+
+test("trial evidence requires 40 distinct, fresh, authenticated, continuously editing accounts", async () => {
+  const { advancePulse, countMembers } = await import("../src/trialMonitor.js");
+  const start = 10000;
+  const empty = {seen:0,edit:0,since:0};
+  const members = Array.from({length:40},(_,index) => ({
+    ...advancePulse(empty,"edit",start), valid:true, fresh:true, user:String(index)
+  }));
+  assert.equal(countMembers([...members, ...members],start).working,40);
+  assert.equal(countMembers(members,start+91).working,0);
+  assert.equal(countMembers(members.map(m=>({...m,fresh:false})),start).working,0);
+  assert.equal(countMembers(members.map(m=>({...m,valid:false})),start).signedIn,0);
+  assert.equal(countMembers(members.map(m=>({...m,seen:start+121})),start+121).working,0);
+  for (let second=30;second<=1800;second+=30) {
+    for (const m of members) Object.assign(m,advancePulse(m,second%90 ? "visible" : "edit",start+second));
+  }
+  assert.equal(countMembers(members,start+1800).sustained,1800);
+  Object.assign(members[0],advancePulse(members[0],"edit",start+1900));
+  assert.equal(members[0].since,start+1900);
+  assert.equal(countMembers(members,start+1900).sustained,0);
+  assert.equal(countMembers(members.slice(1),start+1800).sustained,0);
+});

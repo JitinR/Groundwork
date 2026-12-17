@@ -13,6 +13,7 @@ import { hashPassword } from "./crypto.js";
 import { passwordSchema } from "./validate.js";
 import { apiLimiter, asyncHandler, csrfProtection, trialApiLimiter } from "./security.js";
 import { COUNTRIES } from "./payments/pricing.js";
+import trialMonitor from "./trialMonitor.js";
 import authRoutes from "./routes/auth.js";
 import secretRoutes from "./routes/secrets.js";
 import auditRoutes from "./routes/audit.js";
@@ -148,6 +149,7 @@ app.get("/api/countries", (_req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+if (DATABASE.trial) app.use("/api/trial-monitor", trialMonitor);
 app.use("/api/secrets", secretRoutes);
 app.use("/api/audit", auditRoutes);
 app.use("/api/projects/:projectId/workspaces", workspaceRoutes);
