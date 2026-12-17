@@ -1,6 +1,6 @@
 # Groundwork practice sessions
 
-Use `/trial` on a protected, verified preview. A facilitator can open a session on an authorized device. Never share the hosting login or the database account. Every participant must sign in with their own Groundwork account, including for temporary drawings and practice. Sign out after each session.
+Use the verified trial alias at https://groundwork-trial-jitin5.vercel.app/trial after the release checks below pass. The dedicated address should open Groundwork directly, without a Vercel account. Keep all other preview addresses protected. Never share a hosting login, access token or database account. Every participant must sign in with their own Groundwork account, including for temporary drawings and practice. Sign out after each session.
 
 Use **Sign out** on the study picker or in the drawing toolbar. Download any permitted trial files first. Signing out clears the practice drawing, its versions and any unsaved feedback. The account backup does not include these temporary items. If you see an error, keep control of the device and retry. Confirm that reopening `/trial` shows login, then close the temporary browser profile. Handle downloads separately. A normal local studio drawing can remain on the device across sign-ins, so use a clean browser profile for each participant.
 
@@ -15,7 +15,7 @@ Use **Sign out** on the study picker or in the drawing toolbar. Download any per
 
 Ask the participant to inspect a dimension, carry out the task printed beside their chosen study, then compare versions and recover a local copy. Allow an unaided attempt before offering help. Ask what changed and what they expected to happen. Distinguish a blocked task from one completed with help.
 
-Use a participant-controlled device with authorized preview access. Before sign-in, explain that account details, authentication and service logs are separate from private feedback. Ask verbally whether the participant wants to begin. A refusal or withdrawal ends the exercise. Do not collect files, identifying notes, screenshots, screen recordings, names or copies of feedback. No research material is retained by the facilitator.
+Use a participant-controlled device and a clean browser profile. Before sign-in, explain that account details, authentication and service logs are separate from private feedback. Ask verbally whether the participant wants to begin. A refusal or withdrawal ends the exercise. Do not collect files, identifying notes, screenshots, screen recordings, names or copies of feedback. No research material is retained by the facilitator.
 
 Feedback is off by default. **Trial guide** offers **Discard feedback and stop recording**. If a participant saves a private copy on their own device, it remains under their control. Discarding the form does not delete downloads. Explain how to sign out and confirm a fresh login is required. If an issue would require identifiable evidence, pause the pilot and reproduce separately with synthetic data.
 
@@ -31,4 +31,10 @@ For additional UI cases run `python3 scripts/train-room-gan.py /tmp/groundwork-c
 
 Only use the designated test project. Apply the reviewed migration set in order through the trial schema transformer. Verify the schema version and role permissions before connecting the preview. Use a dedicated runtime login with no administration privileges. Scope test secrets to the selected preview branch, use an independent encryption key, and omit admin credentials. Require `GROUNDWORK_TRIAL=1` and `PAYMENTS_MODE=disabled`. Never expose a development OTP in a hosted preview. Before any account-based trial, independently verify the test mail channel, identity checks, recovery, and revocation.
 
-Keep protected preview access in place. To withdraw a candidate, stop access to its preview and revert the affected branch commit through normal CI. Keep test data and recovery material private pending the owner's disposition. A failed preview never authorizes a production promotion.
+Allow only the reviewed trial alias through Vercel Deployment Protection Exceptions. Set its exact HTTPS origin on the preview branch. Never turn off protection project-wide. To withdraw a candidate, revoke that exception first and verify that the alias is protected from a private browser. Review the branch through normal CI before assigning a replacement. Keep test data and recovery material private pending the owner's disposition. A failed preview never authorizes a production promotion.
+
+## Group sessions
+
+Before inviting a group, check the address in a clean browser with no Vercel cookies. Verify that a new visitor sees Groundwork login, a signed-out projects request returns 401, and the facilitator can sign in with a new email code, open a study, sign out and see login again. Pause entry on email delays, repeated throttling, 5xx responses or a failed sign-out. Never ask for a participant’s password or code. For up to 40 participants, use small arrival groups and confirm access before starting the shared exercise.
+
+The CI PostgreSQL job runs `node --import tsx scripts/trial-capacity.mjs --postgres` on an isolated runner. For a local smoke test run `node --import tsx scripts/trial-capacity.mjs --sqlite`. Each cohort of 40, 50 and 100 independent clients shares an IP and starts each operation together. The runner checks sign-up and sign-in using local codes, saved synthetic projects across five study types, isolation and sign-out. An unexpected response or mismatched drawing fails the run. The assistant, mail transport, hosting edge and external database pooler are outside this test. Timings in the job logs measure the runner environment only. Do not direct this script at a hosted deployment.

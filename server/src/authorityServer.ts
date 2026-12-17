@@ -5,13 +5,13 @@ import express from "express";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import multer from "multer";
-import { IS_PROD, PAYMENTS_MODE, NODE_ENV, PORT, BIND_HOST, SERVERLESS, isLoopbackAddress } from "./config.js";
+import { DATABASE, IS_PROD, PAYMENTS_MODE, NODE_ENV, PORT, BIND_HOST, SERVERLESS, isLoopbackAddress } from "./config.js";
 import { DesignInputError } from "./designValidation.js";
 import { RouteParameterError } from "./routeParams.js";
 import { db, now } from "./db.js";
 import { hashPassword } from "./crypto.js";
 import { passwordSchema } from "./validate.js";
-import { apiLimiter, asyncHandler, csrfProtection } from "./security.js";
+import { apiLimiter, asyncHandler, csrfProtection, trialApiLimiter } from "./security.js";
 import { COUNTRIES } from "./payments/pricing.js";
 import authRoutes from "./routes/auth.js";
 import secretRoutes from "./routes/secrets.js";
@@ -92,6 +92,8 @@ app.use("/api", (_req, res, next) => {
 if (SERVERLESS) app.use("/api", vercelRequestContext(process.env));
 app.use("/api", authorityGatewayMiddleware(topology));
 app.get("/api/live", (_req, res) => { res.json({ ok: true }); });
+if (DATABASE.trial) app.use("/api", cookieParser());
+const limitRequest = DATABASE.trial ? trialApiLimiter : apiLimiter;
 const nativeWorkerLimiter = sharedRateLimiter({
   namespace: "native-worker-v1", windowMs: 60_000, limit: 600,
   identity: req => `worker:${req.get("x-groundwork-worker-id") || "unverified"}`,
@@ -107,12 +109,12 @@ app.use("/api", (req, res, next) => {
   const machinePath = /^\/ops\/(?:check|metrics|traces|backup-report|flags(?:\/[a-z]+)?)$/.test(req.path);
   const trusted = machinePath && (operationalTokenMatches(req.get("authorization"), process.env.OPERATIONS_TOKEN)
     || (req.path === "/ops/check" && req.method === "GET" && operationalTokenMatches(req.get("authorization"), process.env.CRON_SECRET)));
-  if (trusted) next(); else apiLimiter(req, res, next);
+  if (trusted) next(); else limitRequest(req, res, next);
 });
 // Own bounded parser and machine authentication, before browser cookies/CSRF.
 // A path exception alone never grants worker or browser authority.
 app.use("/api/native-worker/v1", nativeWorkerRoutes);
-app.use(cookieParser());
+if (!DATABASE.trial) app.use(cookieParser());
 app.use(express.json({
   limit: SERVERLESS ? "4mb" : "8mb",
   verify: (req, _res, buffer) => {

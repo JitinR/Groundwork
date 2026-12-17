@@ -180,6 +180,8 @@ jobs:
         env:
           OPERATIONS_POSTGRES_TEST_URL: postgresql://postgres:synthetic-ci-only@127.0.0.1:5432/groundwork_restore_source
           OPERATIONS_POSTGRES_RESTORE_URL: postgresql://postgres:synthetic-ci-only@127.0.0.1:5432/groundwork_restore_drill
+      - name: Exercise 40, 50 and 100 simultaneous trial accounts on disposable PostgreSQL
+        run: node --import tsx scripts/trial-capacity.mjs --postgres
 
   release-gate:
     if: always()

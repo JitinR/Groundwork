@@ -1,5 +1,5 @@
-import type { NextFunction, Request, Response } from "express";
-import { sharedRateLimiter } from "./sharedRateLimit.js";
+import type { NextFunction, Request, RequestHandler, Response } from "express";
+import { rateLimitIdentity, sharedRateLimiter } from "./sharedRateLimit.js";
 import {
   COOKIE_CSRF,
   COOKIE_SESSION,
@@ -41,6 +41,47 @@ export const apiLimiter = sharedRateLimiter({
   limit: 300,
   message: "Too many requests. Please slow down.",
 });
+
+// Trial participants may all be behind one NAT. Only a live, server-verified
+// session earns a personal budget. Never trust a client-supplied account ID.
+const trialEntryReads = sharedRateLimiter({
+  namespace: "trial-entry-reads", windowMs: 15 * 60_000, limit: 1200,
+  message: "Too many session checks. Please try again shortly.",
+});
+const trialMail = sharedRateLimiter({
+  namespace: "trial-mail", windowMs: 15 * 60_000, limit: 300,
+  message: "Too many email requests. Please try again shortly.",
+});
+const trialCredentials = sharedRateLimiter({
+  namespace: "trial-credentials", windowMs: 15 * 60_000, limit: 300,
+  message: "Too many sign-in attempts. Please try again shortly.",
+});
+const trialWork = sharedRateLimiter({
+  namespace: "trial-work", windowMs: 15 * 60_000, limit: 300,
+  message: "Too many requests. Please slow down.",
+  identity: async (req) => {
+    const session = await resolveSession(req);
+    if (session?.status !== "active") return "ip:" + rateLimitIdentity(req.ip || req.socket.remoteAddress || "unknown");
+    // An exhausted editor quota must never strand a signed-in participant.
+    const logout = req.method === "POST" && /^\/auth\/logout\/?$/i.test(req.path);
+    return (logout ? "logout:" : "user:") + session.user_id;
+  },
+});
+
+export const trialApiLimiter: RequestHandler = (req, res, next) => {
+  const route = req.path.toLowerCase().replace(/\/$/, "");
+  if (req.method === "GET" && ["/auth/me", "/auth/bootstrap", "/countries"].includes(route)) {
+    return trialEntryReads(req, res, next);
+  }
+  // Even a signed-in caller consumes the shared network budget for auth.
+  if (req.method === "POST") {
+    if (["/auth/signup", "/auth/resend-otp", "/auth/otp/request"].includes(route)) return trialMail(req, res, next);
+    if (["/auth/login", "/auth/verify-email", "/auth/otp/verify", "/auth/verify-2fa"].includes(route)) {
+      return trialCredentials(req, res, next);
+    }
+  }
+  return trialWork(req, res, next);
+};
 
 /* ------------------------------- Cookies --------------------------------- */
 

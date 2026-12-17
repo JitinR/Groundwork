@@ -49,3 +49,43 @@ test("slow SSE consumers close after one bounded frame and reconnect for replay"
   assert.equal(writeSse(response as unknown as Response, "presence", { value: "x".repeat(65_536) }), false);
   assert.equal(ended, true); assert.equal(frames.length, 0);
 });
+
+test("trial rate limits share the network only for public traffic and reserve logout", async () => {
+  const { trialApiLimiter, createSession } = await import("../src/security.js");
+  const { COOKIE_SESSION } = await import("../src/config.js");
+  const original = Date.now;
+  Date.now = () => 1800000000000;
+  try {
+    async function login(id: string, pending = false) {
+      let sid = "";
+      const res = { cookie(name: string, value: string) { if (name === COOKIE_SESSION) sid = value; } };
+      const { sessionId } = await createSession(res as unknown as Response, id, { isPending: pending });
+      assert.ok(sid);
+      return { sid, sessionId };
+    }
+    for (const id of ["alice", "bruno"]) await db.prepare(`INSERT INTO users
+      (id,email,password_salt,password_hash,password_changed_at,created_at,updated_at)
+      VALUES (?,?,'fixture','fixture',1,1,1)`).run(id, id + "@example.invalid");
+    const a = await login("alice"), second = await login("alice"), b = await login("bruno");
+    const pending = await login("bruno", true);
+    async function call(sid: string, path = "/projects", method = "GET", ip = "192.0.2.1") {
+      let status = 0;
+      const req = { method, path, ip, cookies: { [COOKIE_SESSION]: sid }, headers: { "x-groundwork-account": sid } };
+      const res = { setHeader() {}, status(code: number) { status = code; return this; }, json() {} };
+      await trialApiLimiter(req as unknown as Request, res as unknown as Response, () => { status = 200; });
+      return status;
+    }
+    for (let i = 0; i < 300; i++) assert.equal(await call(a.sid), 200);
+    assert.equal(await call(second.sid, "/projects", "GET", "192.0.2.2"), 429);
+    assert.equal(await call(b.sid), 200);
+    assert.equal(await call(a.sid, "/auth/logout", "POST"), 200);
+    for (let i = 0; i < 300; i++) assert.equal(await call("invalid-" + i), 200);
+    assert.equal(await call(pending.sid), 429);
+    await db.prepare("UPDATE sessions SET revoked_at=1 WHERE id=?").run(b.sessionId);
+    assert.equal(await call(b.sid), 429);
+    assert.equal(await call("", "/auth/me"), 200);
+    for (let i = 0; i < 300; i++) assert.equal(await call("", "/auth/otp/request", "POST"), 200);
+    assert.equal(await call(a.sid, "/auth/signup", "POST"), 429);
+    assert.equal(await call("", "/auth/otp/verify", "POST"), 200);
+  } finally { Date.now = original; }
+});
