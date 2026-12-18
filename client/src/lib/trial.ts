@@ -56,7 +56,7 @@ export const help=[
   ["Move or rotate furniture","Choose Furnish and add or select a piece. Tap the plan or enter X and Z in millimetres. Rotate and choose Apply furniture. Inspect clearance warnings."],
   ["Undo a change","Use Undo or Redo on the modelling toolbar. To compare options, keep a named version before editing, then open Compare plans."],
   ["Save or recover","Keep in tab lasts until you leave. In Storage, download a recovery file. Keep a copy of current edits before restoring. Files are readable by anyone who can open them."],
-  ["Present a design","Client preview shows the ground plan only. Download the unscaled SVG for discussion. Use the project documentation tools for issued sheets."],
+  ["Present a design","In Client preview choose the level to share. Download the unscaled SVG for discussion. Use the project documentation tools for issued sheets."],
   ["Work without a mouse","Use Tab and Shift+Tab, Enter to activate and Escape to close a dialog. Select an object in the explorer and enter numeric dimensions or position."],
   ["Resolve a blocked task","Pause the task. During a scheduled session, tell the facilitator what happened without showing private information. Do not send files, passwords or codes."],
 ];

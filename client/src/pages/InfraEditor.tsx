@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useId, useEffect, useMemo, useRef, useState } from "react";
 import type { AirportDesign, AssistantPlan, DamDesign, DraftElement, HighwayDesign, InfraDesign, InfraFacility, InfraKind, PortDesign, SiteLocation } from "../types";
 import { Button, Modal, Select, Toggle } from "../components/ui";
 import { ParametricControls } from "../components/ParametricControls";
@@ -123,6 +123,7 @@ function Num({
   label: string; value: number; onChange: (v: number) => void;
   min?: number; max?: number; step?: number; unit?: string;
 }) {
+  const fieldId = useId();
   const [draft, setDraft] = useState(() => (Number.isFinite(value) ? String(value) : ""));
 
   useEffect(() => {
@@ -132,11 +133,14 @@ function Num({
   return (
     <div>
       <div className="mb-1 flex items-center justify-between">
-        <label className="text-xs font-medium text-slate-300">{label}</label>
-        <span className="text-xs text-slate-500">{draft ? `${draft}${unit ?? ""}` : "Enter a value"}</span>
+        <label htmlFor={fieldId} className="text-xs font-medium text-slate-300">{label}</label>
+        <span id={fieldId + "-value"} className="text-xs text-slate-500">{draft ? `${draft}${unit ?? ""}` : "Enter a value"}</span>
       </div>
       <input
         type="number"
+        id={fieldId}
+        aria-describedby={fieldId + "-value"}
+        onBlur={() => setDraft(String(value))}
         min={min}
         max={max}
         step={step}
@@ -431,7 +435,7 @@ export function InfraEditor({ kind, infra, onChange, readOnly = false, projectNa
     kind === "highway" ? (
       <Section title="Highway & roadways">
         <div className="grid grid-cols-2 gap-3">
-          <Num label="Lanes" value={h.lanes} onChange={(v) => patchHighway({ lanes: clamp(Math.round(v) || 2, 2, 12) })} min={2} max={12} step={2} unit=" no" />
+          <Num label="Lanes" value={h.lanes} onChange={(v) => patchHighway({ lanes: clamp(Math.round(v) || 2, 2, 12) })} min={2} max={12} step={1} unit=" lanes" />
           <Num label="Lane width" value={h.laneWidthM} onChange={(v) => patchHighway({ laneWidthM: clamp(v || 3.5, 2.5, 4.5) })} min={2.5} max={4.5} step={0.1} unit=" m" />
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -620,7 +624,7 @@ export function InfraEditor({ kind, infra, onChange, readOnly = false, projectNa
             <div className="space-y-1">
               {grp.items.map((item) => (
                 <div key={item.key} className="flex items-baseline justify-between gap-2 rounded-lg border border-slate-800/70 bg-slate-950/40 px-3 py-1.5">
-                  <span className="text-xs text-slate-300">{item.label}</span>
+                  <span className="text-xs text-slate-300">{item.label}<small className="block text-xs text-slate-400">{item.basis}</small></span>
                   <span className="shrink-0 text-xs font-semibold text-emerald-300">
                     {item.qty.toLocaleString()} {item.unit}
                   </span>

@@ -18,6 +18,8 @@ import { CATALOG, catalogEntry, furnitureMount } from "../lib/catalog";
 import { download, downloadBlob, zipFiles } from "../lib/download";
 import { buildDxf, dxfExportScope } from "../lib/dxf";
 import type { Design, FurnitureItem, InfraKind, ProjectDetail, ProjectType } from "../types";
+import { placementIssues, suggestPosition } from "../lib/roomAssessment";
+import { syncRoomPlanning } from "../lib/roomPlanning";
 import { defaultDesign, PROJECT_TYPE_LABELS } from "../types";
 import { cn } from "../lib/cn";
 import { isInfraType, resolveModelType } from "../lib/modules";
@@ -412,8 +414,9 @@ export function Editor() {
   const changeDesign = useCallback(
     (d: Design) => {
       if (readOnly || discardInFlight.current) return;
-      setDesign(d);
-      scheduleSave(d);
+      const next = syncRoomPlanning(d);
+      setDesign(next);
+      scheduleSave(next);
     },
     [readOnly, scheduleSave],
   );
@@ -433,16 +436,20 @@ export function Editor() {
       id: crypto.randomUUID(),
       type,
       name: count === 0 ? entry.name : `${entry.name} ${count + 1}`,
-      x: 300 * (design.furniture.length % 4) - 450,
-      z: 200 * (design.furniture.length % 3) - 200,
+      x: 0,
+      z: 0,
       rotationDeg: 0,
         scale: 1,
         color: entry.defaultColor,
         mount: furnitureMount(type),
         mountWall: "north",
     };
-    mutateFurniture((items) => [...items, item]);
-    setSelectedId(item.id);
+    const placed = item.mount === "floor" ? suggestPosition(design, item) : item;
+    const issues = item.mount === "floor" ? placementIssues(design, placed) : [];
+    mutateFurniture((items) => [...items, placed]);
+    setSelectedId(placed.id);
+    if (design.furniture.length === 0 || issues.length) api?.topView();
+    if (issues.length) toast.push({ title: "Placement needs review", description: issues[0], tone: "error" });
   };
 
   const selected = design.furniture.find((f) => f.id === selectedId) ?? null;
@@ -625,6 +632,8 @@ export function Editor() {
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="font-semibold text-slate-100">{selected.name}</p>
+                    {selected.mount === "floor" && placementIssues(design, selected).slice(0,3).map(issue =>
+                      <p key={issue} role="alert" className="text-xs text-amber-300">{issue}</p>)}
                     <p className="text-xs text-slate-500">{selectedEntry?.w} × {selectedEntry?.d} × {selectedEntry?.h} mm</p>
                   </div>
                   <Badge tone="cyan">{Math.round(selected.rotationDeg)}°</Badge>
@@ -728,7 +737,7 @@ export function Editor() {
           </div>
         )}
 
-        {panelTab === "mep" && <div className="flex-1 space-y-4 overflow-y-auto"><Suspense fallback={<Spinner className="h-5 w-5" />}><MepPanel value={design.mep} phases={visualization.phases} onChange={(mep) => changeDesign({ ...design, mep })} /></Suspense></div>}
+        {panelTab === "mep" && <div className="flex-1 space-y-4 overflow-y-auto"><Suspense fallback={<Spinner className="h-5 w-5" />}><MepPanel room={design.room} value={design.mep} phases={visualization.phases} onChange={(mep) => changeDesign({ ...design, mep })} /></Suspense></div>}
       </fieldset>
     </>
   );

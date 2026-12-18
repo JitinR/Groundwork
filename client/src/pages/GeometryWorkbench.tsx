@@ -6,6 +6,7 @@ import { Button, Card, Input } from "../components/ui";
 import { ProjectWorkspacePanel } from "../components/ProjectWorkspacePanel";
 import { StreamingGeometryViewport } from "../components/StreamingGeometryViewport";
 import { download, downloadBlob } from "../lib/download";
+import { openingLinks } from "../lib/ifcOpenings";
 import { inspectGeometryScene, MAX_SCENE_TRIANGLES, validVec3, type GeometryMesh, type GeometryScene, type Vec3 } from "../lib/meshGeometry";
 import { inspectGeometryManifest, type GeometryManifest } from "../lib/geometryPipeline";
 import { DEFAULT_TRACE_SETTINGS, type PathTraceSettings } from "../lib/pathTracer";
@@ -56,7 +57,11 @@ function inspectReports(value: unknown, scene: GeometryScene | null, settings: P
     if (!scene || !object(report) || typeof report.complete !== "boolean" || !Array.isArray(report.clashes) || report.clashes.length > 200000 || finite(report.toleranceM, 1e-9, 0.01, "report tolerance") !== tolerance) throw new Error("Saved clash report scope is invalid.");
     finite(report.triangleTests, 0, 5_000_001, "triangle tests"); finite(report.candidatePairs, 0, 200001, "candidate pairs"); strings(report.warnings, 400001, 4000);
     if (!Number.isSafeInteger(report.triangleTests) || !Number.isSafeInteger(report.candidatePairs) || !strings(report.openMeshes, 100000, 240).every(id => meshIds.has(id))) throw new Error("Saved clash counts/mesh references are invalid.");
-    for (const clash of report.clashes) if (!object(clash) || typeof clash.a !== "string" || !sourceIds.has(clash.a) || typeof clash.b !== "string" || !sourceIds.has(clash.b) || typeof clash.meshA !== "string" || !meshIds.has(clash.meshA) || typeof clash.meshB !== "string" || !meshIds.has(clash.meshB) || !["surface-intersection", "coplanar-contact", "solid-containment"].includes(String(clash.kind)) || !validVec3(clash.point)) throw new Error("Saved clash references/coordinates are invalid.");
+    const linked = report.openingContacts ?? [];
+    if (!Array.isArray(linked) || linked.length + report.clashes.length > 200000 ||
+        linked.some(c => !object(c) || typeof c.openingMesh !== "string" || !meshIds.has(c.openingMesh) ||
+          !["host-opening","host-fill","opening-fill"].includes(String(c.relationship)))) throw new Error("Invalid opening contacts.");
+    for (const clash of [...report.clashes, ...linked]) if (!object(clash) || typeof clash.a !== "string" || !sourceIds.has(clash.a) || typeof clash.b !== "string" || !sourceIds.has(clash.b) || typeof clash.meshA !== "string" || !meshIds.has(clash.meshA) || typeof clash.meshB !== "string" || !meshIds.has(clash.meshB) || !["surface-intersection", "coplanar-contact", "solid-containment"].includes(String(clash.kind)) || !validVec3(clash.point)) throw new Error("Saved clash references/coordinates are invalid.");
     clashes = report as unknown as MeshClashReport;
   }
   if (value.benchmark !== null) {
@@ -111,6 +116,7 @@ function projectScene(project: ProjectDetail): GeometryScene {
   if (!project.design) throw new Error("The selected project has no saved design geometry.");
   const source = buildIfcStep(project.design), document = importIfcGeometry(source), meshes: GeometryMesh[] = [], warnings: string[] = ["Linked editor import uses approximate IFC planning envelopes, not the editor's original meshes or construction-ready geometry.", "IFC Z-up metres are rotated into right-handed Y-up metres as (X, Z, -Y); triangle winding is retained.", "Constant diffuse material proxies are used. Openings, textures, parametric curves, terrain and unsupported IFC representations may be absent or approximated.", ...ifcGeometryCoverageWarnings(document)];
   const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity]; let triangles = 0, missing = 0;
+  const links = openingLinks(document, p => "ifc:" + p.globalId + ":0");
   for (const product of document.products) {
     if (!product.meshes.length) missing++;
     for (const [index, mesh] of product.meshes.entries()) {
@@ -123,7 +129,7 @@ function projectScene(project: ProjectDetail): GeometryScene {
       }
       for (let offset = 0; offset < mesh.triangles.length; offset += 3) indices.push(mesh.triangles[offset], mesh.triangles[offset + 1], mesh.triangles[offset + 2]);
       const authoredId = product.properties["Groundwork Source.SourceId"], sourceId = authoredId && authoredId.length <= 180 ? authoredId : product.globalId;
-      meshes.push({ id: `ifc:${product.globalId}:${index}`, sourceId, positions, indices, material: { color: [0.65, 0.7, 0.78], emission: [0, 0, 0], model: "diffuse", ior: 1.5 } });
+      meshes.push({ opening: links.get(product.stepId), id: `ifc:${product.globalId}:${index}`, sourceId, positions, indices, material: { color: [0.65, 0.7, 0.78], emission: [0, 0, 0], model: "diffuse", ior: 1.5 } });
     }
   }
   if (!meshes.length) throw new Error("No supported proxy solids were available. Export visible geometry from the editor's Presentation controls instead.");
@@ -277,7 +283,12 @@ export function GeometryWorkbench() {
       <div className="flex flex-wrap gap-2"><Button disabled={!scene || productionBusy || busy || Boolean(production)} onClick={() => { void generate(); }}>Prepare exact chunks</Button>{production && <Button variant="outline" disabled={productionBusy || busy} onClick={() => { void verifySaved(); }}>Verify retained package and stream</Button>}{production && <Button variant="outline" disabled={!verified} onClick={() => { setStreaming(current => !current); setShowViewport(true); }}>{streaming ? "Show retained source" : "Stream verified chunks"}</Button>}{(prepared || production) && <Button variant="ghost" disabled={productionBusy} onClick={() => { clearProduction(); setManifest(null); setShowViewport(false); }}>Discard generated package from inputs</Button>}{productionBusy && <Button variant="danger" onClick={cancelProduction}>Cancel geometry preparation</Button>}</div>
       {production && <p className="text-xs text-slate-400">Captured project {production.projectId} · source revision {production.sourceRevision} · {production.chunks.length} chunks. Discarding keeps source geometry and server history; explicitly detach unwanted package artifacts before a replacement save.</p>}{productionNotice && <p role="status" className="text-xs text-slate-400">{productionNotice}</p>}
     </Card>
-    <Card className="space-y-3 p-4"><h2 className="font-semibold">Mesh clashes</h2><Input label="Tolerance (metres)" type="number" min={1e-9} max={0.01} step="any" value={tolerance} onChange={event => { fileGeneration.current++; cancel(); invalidateOutput(); setTolerance(Number(event.target.value)); }} /><Button disabled={!scene || busy} onClick={() => scene && start({ id: 0, operation: "clash", scene, tolerance })}>Check mesh geometry</Button><p className="text-xs text-slate-400">Triangle intersections, coplanar contacts and closed-mesh containment. Partial reports explicitly identify budgets and ambiguous containment.</p></Card>
+    <Card className="space-y-3 p-4"><h2 className="font-semibold">Mesh clashes</h2><Input label="Tolerance (metres)" type="number" min={1e-9} max={0.01} step="any" value={tolerance} onChange={event => { fileGeneration.current++; cancel(); invalidateOutput(); setTolerance(Number(event.target.value)); }} /><Button disabled={!scene || busy} onClick={() => scene && start({ id: 0, operation: "clash", scene, tolerance })}>Check mesh geometry</Button><p className="text-xs text-slate-400">Triangle intersections, coplanar contacts and closed-mesh containment. Partial reports explicitly identify budgets and ambiguous containment.</p>
+      {reports.clashes && <div role="status" className="text-sm">
+        <strong>{reports.clashes.clashes.length} candidates · {reports.clashes.openingContacts?.length ?? 0} related opening contacts</strong>
+        {!!reports.clashes.openingContacts?.length && <p>Review these separately in the downloaded report. Proxy fit alone cannot confirm clearance.</p>}
+      </div>}
+    </Card>
     <Card className="space-y-3 p-4"><h2 className="font-semibold">Path-traced image</h2><div className="grid grid-cols-2 gap-3 md:grid-cols-5">{(["width", "height", "samples", "bounces", "exposure"] as const).map(key => <Input key={key} label={key} type="number" step={key === "exposure" ? 0.1 : 1} value={settings[key]} onChange={event => changeSettings(key, Number(event.target.value))} />)}</div>
       <Button disabled={!scene || busy} onClick={() => scene && start({ id: 0, operation: "trace", scene, settings })}>Trace image</Button><span className="ml-3 text-sm">{Math.round(progress * 100)}%</span>
       <p className="text-xs text-slate-400">Diffuse indirect illumination, hard sun shadows, mirror and glass materials. Constant linear-RGB materials; texture maps, volumetrics and denoising are outside this renderer. Only a completed PNG is saved with its render report.</p>

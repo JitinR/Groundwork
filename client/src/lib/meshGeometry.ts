@@ -4,6 +4,7 @@ export type Vec3 = [number, number, number];
 export interface Bounds3 { min: Vec3; max: Vec3 }
 export interface MeshMaterial { color: Vec3; emission: Vec3; model: "diffuse" | "mirror" | "glass"; ior: number }
 export interface GeometryMesh {
+  opening?: { hostId: string; fillId?: string };
   id: string; sourceId: string; positions: number[]; indices: number[]; material: MeshMaterial;
 }
 export interface GeometryScene {
@@ -35,6 +36,31 @@ const record = (v: unknown): v is Record<string, unknown> => v !== null && typeo
 export const validVec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(x => typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= 1e8);
 
 /** Parse externally supplied geometry before it reaches workers or GPU allocations. */
+// Opening links are part of the hashed source bytes. Copy own data only and
+// keep the original five-field representation when no opening is present.
+export function geometryMeshFields(value: unknown): string[] {
+  const fields = ["id", "sourceId", "positions", "indices", "material"];
+  if (record(value) && Object.prototype.hasOwnProperty.call(value, "opening")) fields.push("opening");
+  return fields;
+}
+export function inspectOpeningLink(mesh: object): GeometryMesh["opening"] {
+  const field = Object.getOwnPropertyDescriptor(mesh, "opening");
+  if (!field) return undefined;
+  const link: unknown = field.value;
+  if (!record(link) || ![Object.prototype, null].includes(Object.getPrototypeOf(link)) ||
+      Reflect.ownKeys(link).some(key => key !== "hostId" && key !== "fillId")) throw new Error("Invalid opening relationship.");
+  const readId = (key: string, optional = false) => {
+    const prop = Object.getOwnPropertyDescriptor(link, key);
+    if (optional && (!prop || ("value" in prop && prop.value === undefined))) return undefined;
+    if (!prop || typeof prop.value !== "string" || !prop.value.trim() || prop.value.length > 240) throw new Error("Invalid opening relationship.");
+    return prop.value as string;
+  };
+  const hostId = readId("hostId")!, fillId = readId("fillId", true);
+  return fillId ? { hostId, fillId } : { hostId };
+}
+export const openingReservation = (link: GeometryMesh["opening"]) =>
+  link ? 256 + 2 * (link.hostId.length + (link.fillId?.length ?? 0)) : 0;
+
 export function inspectGeometryScene(value: unknown): GeometryScene {
   if (!record(value) || value.version !== 1 || value.units !== "m" || !Array.isArray(value.meshes) || value.meshes.length > 100_000 || !record(value.camera)) throw new Error("Expected version 1 geometry in metres with a camera and at most 100,000 meshes.");
   const camera = value.camera;
@@ -49,7 +75,8 @@ export function inspectGeometryScene(value: unknown): GeometryScene {
     if (count > MAX_SCENE_TRIANGLES || positions.length > MAX_SCENE_TRIANGLES * 9 || !positions.length || positions.length % 3 || !indices.length || indices.length % 3 || !positions.every(v => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e8) || !indices.every(v => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v < positions.length / 3)) throw new Error("Mesh indices/positions are invalid or exceed the 400,000-triangle budget.");
     const material = m.material;
     if (!validVec3(material.color) || !validVec3(material.emission) || material.color.some(v => v < 0 || v > 1) || material.emission.some(v => v < 0 || v > 1e5) || !["diffuse", "mirror", "glass"].includes(String(material.model)) || typeof material.ior !== "number" || !Number.isFinite(material.ior) || material.ior < 1 || material.ior > 3) throw new Error("Invalid linear-RGB material.");
-    return { id: m.id, sourceId: m.sourceId, positions: positions as number[], indices: indices as number[], material: { color: material.color, emission: material.emission, model: material.model as MeshMaterial["model"], ior: material.ior } };
+    const opening = inspectOpeningLink(m);
+    return { ...(opening ? { opening } : {}), id: m.id, sourceId: m.sourceId, positions: positions as number[], indices: indices as number[], material: { color: material.color, emission: material.emission, model: material.model as MeshMaterial["model"], ior: material.ior } };
   });
   return { version: 1, units: "m", meshes, camera: { position: camera.position, target: camera.target, up: camera.up, fov: camera.fov }, warnings: Array.isArray(value.warnings) ? value.warnings.filter((s): s is string => typeof s === "string").slice(0, 100).map(s => s.slice(0, 500)) : [] };
 }

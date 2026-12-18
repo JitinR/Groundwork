@@ -58,6 +58,7 @@ export interface Project {
   folder?: string;
   archived?: boolean;
   isTemplate?: boolean;
+  personalOwner?: boolean;
 }
 
 export interface ProjectDetail extends Project {
@@ -339,6 +340,8 @@ export interface MepDesign {
   enabled: boolean;
   elements: MepElement[];
   planning?: MepPlanningInputs;
+  /** Old projects with explicit planning values retain their independent zone. */
+  planningSource?: "room" | "manual";
   zones?: MepZone[];
 }
 

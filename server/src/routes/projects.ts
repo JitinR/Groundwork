@@ -151,25 +151,25 @@ const ACTIVE_PROJECT_LIMIT = "The Free plan allows one active owned project. Arc
 /* GET /api/projects */
 router.get("/", asyncHandler(async (req: AuthedRequest, res) => {
   const rows = (await db.prepare(
-    `SELECT p.id, p.name, p.project_type, p.width_mm, p.depth_mm, p.created_at, p.updated_at, p.photo_file_id, p.revision, p.folder, p.archived, p.is_template, 'owner' AS role
+    `SELECT p.id, p.name, p.project_type, p.width_mm, p.depth_mm, p.created_at, p.updated_at, p.photo_file_id, p.revision, p.folder, p.archived, p.is_template, 1 AS personal_owner, 'owner' AS role
      FROM projects p WHERE p.user_id = ? AND p.organization_id IS NULL
      UNION ALL
-     SELECT p.id, p.name, p.project_type, p.width_mm, p.depth_mm, p.created_at, p.updated_at, p.photo_file_id, p.revision, p.folder, p.archived, p.is_template, pm.role AS role
+     SELECT p.id, p.name, p.project_type, p.width_mm, p.depth_mm, p.created_at, p.updated_at, p.photo_file_id, p.revision, p.folder, p.archived, p.is_template, 0 AS personal_owner, pm.role AS role
      FROM project_members pm JOIN projects p ON p.id = pm.project_id WHERE pm.user_id = ? AND p.organization_id IS NULL
      UNION ALL
-     SELECT p.id, p.name, p.project_type, p.width_mm, p.depth_mm, p.created_at, p.updated_at, p.photo_file_id, p.revision, p.folder, p.archived, p.is_template,
+     SELECT p.id, p.name, p.project_type, p.width_mm, p.depth_mm, p.created_at, p.updated_at, p.photo_file_id, p.revision, p.folder, p.archived, p.is_template, 0 AS personal_owner,
        CASE WHEN om.role IN ('owner','admin') THEN 'owner' ELSE om.role END AS role
      FROM organization_members om JOIN projects p ON p.organization_id=om.organization_id WHERE om.user_id=?
      ORDER BY updated_at DESC`,
   ).all(req.user!.id, req.user!.id, req.user!.id)) as {
     id: string; name: string; project_type: string; width_mm: number; depth_mm: number; created_at: number; updated_at: number;
-    photo_file_id: string | null; revision: number; folder: string; archived: number; is_template: number; role: "owner" | "editor" | "viewer";
+    photo_file_id: string | null; revision: number; folder: string; archived: number; is_template: number; personal_owner: number; role: "owner" | "editor" | "viewer";
   }[];
   res.json({
     projects: rows.map((p) => ({
       id: p.id, name: p.name, projectType: p.project_type, widthMm: p.width_mm, depthMm: p.depth_mm,
       createdAt: p.created_at, updatedAt: p.updated_at, hasPhoto: Boolean(p.photo_file_id), revision: p.revision, role: p.role,
-      folder: p.folder, archived: Boolean(p.archived), isTemplate: Boolean(p.is_template),
+      folder: p.folder, archived: Boolean(p.archived), isTemplate: Boolean(p.is_template), personalOwner: Boolean(p.personal_owner),
     })),
   });
 }));
