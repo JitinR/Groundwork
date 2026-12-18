@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import type { MepDesign, MepElement, MepElementKind, MepPoint, MepPlanningInputs, VisualizationSettings } from "../types";
+import { roomInputs, usesRoom } from "./roomPlanning";
+import type { RoomConfig, MepDesign, MepElement, MepElementKind, MepPoint, MepPlanningInputs, VisualizationSettings } from "../types";
 import { material, prismAt, uid } from "./modelcore";
 import { calculateMepPlan, mepPressureLosses, mepRouteLength, validateMepInputs } from "./mep-calculations";
 import { defaultSystem, electricalPlanningLoads } from "./mepNetwork";
@@ -94,12 +95,27 @@ export function mepPlanningSummary(value: MepDesign | undefined): MepPlanningSum
   return { airflowM3h, airflowLps: airflowM3h / 3.6, coolingLoadKw: Math.max(p.areaM2, 0) * Math.max(p.coolingLoadWPerM2, 0) / 1000, ductAreaM2, ductCapacityM3h, connectedLoadKw, demandLoadKw, ductLengthM, pipeLengthM, pipeCapacityLps, connectedSystems, ...pressureLosses, connectivityWarnings, warnings };
 }
 
-export function buildMepReport(value: MepDesign | undefined): string {
-  const mep = normalizeMep(value); const p = mep.planning!; const s = mepPlanningSummary(mep);
+export function planningForRoom(value: MepDesign | undefined, room?: RoomConfig) {
+  const mep = normalizeMep(value);
+  if (!room) return { mep, source: "Independent planning area", mismatch: false };
+  const dimensions = roomInputs(room);
+  const linked = usesRoom(value);
+  mep.planningSource = linked ? "room" : "manual";
+  if (linked) Object.assign(mep.planning!, dimensions);
+  const mismatch = mep.planning!.areaM2 !== dimensions.areaM2 || mep.planning!.ceilingHeightM !== dimensions.ceilingHeightM;
+  const source = linked ? "Linked to the room" : "Manual zone";
+  return { mep, mismatch, source: source + (mismatch ? " · differs from the room. Review before use." : "") +
+    ` Room footprint ${dimensions.areaM2} m² · ceiling ${dimensions.ceilingHeightM} m` };
+}
+
+export function buildMepReport(value: MepDesign | undefined, room?: RoomConfig): string {
+  const { mep, source } = planningForRoom(value, room);
+  const p = mep.planning!; const s = mepPlanningSummary(mep);
   return [
     "PRELIMINARY MEP PLANNING REPORT",
     "Not code-compliant, for coordination only; verify with licensed discipline engineers.",
     "",
+    source,
     `Inputs: ${p.areaM2} m² area | ${p.ceilingHeightM} m ceiling | ${p.occupancy} occupants | ${p.airChangesPerHour} ACH | ${p.designVoltageV ?? 230} V`,
     `HVAC: ${s.airflowM3h.toFixed(0)} m³/h (${s.airflowLps.toFixed(0)} L/s) airflow | ${s.coolingLoadKw.toFixed(2)} kW cooling screen`,
     `Ducts: ${s.ductLengthM.toFixed(1)} m modeled | ${s.ductAreaM2.toFixed(3)} m² section | ${s.ductCapacityM3h.toFixed(0)} m³/h capacity | ${s.ductPressureLossPa.toFixed(0)} Pa route loss screen`,

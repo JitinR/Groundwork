@@ -1,5 +1,5 @@
 import { bindGeometryChunkArtifacts, GEOMETRY_PRODUCTION_LIMITS, geometryChunkSourceMatches, geometryChunkWorkspaceReferences, produceGeometryChunks, type BoundGeometryChunkPackage, type ProducedGeometryChunks } from "./geometryChunkProducer";
-import { inspectGeometryScene, type GeometryScene } from "./meshGeometry";
+import { geometryMeshFields, inspectGeometryScene, type GeometryScene } from "./meshGeometry";
 import { deleteWorkspaceArtifact, listWorkspaceArtifacts, readWorkspaceArtifact, uploadWorkspaceArtifact, type WorkspaceArtifact } from "./workspaceApi";
 import type { WorkspaceSavePreparationContext } from "./workspaceSavePreparation";
 
@@ -36,7 +36,7 @@ export function inspectSavedGeometryProduction(value: unknown): { record: SavedG
   fields(raw.camera, ["position", "target", "up", "fov"], "captured geometry camera");
   let entries = 0;
   for (const item of raw.meshes) {
-    const mesh = fields(item, ["id", "sourceId", "positions", "indices", "material"], "captured geometry mesh"), material = fields(mesh.material, ["color", "emission", "model", "ior"], "captured geometry material");
+    const mesh = fields(item, geometryMeshFields(item), "captured geometry mesh"), material = fields(mesh.material, ["color", "emission", "model", "ior"], "captured geometry material");
     if (typeof mesh.id !== "string" || !mesh.id.trim() || mesh.id.length > 240 || typeof mesh.sourceId !== "string" || !mesh.sourceId.trim() || mesh.sourceId.length > 240 || !Array.isArray(mesh.positions) || !Array.isArray(mesh.indices) || typeof material.model !== "string" || !["diffuse", "mirror", "glass"].includes(material.model)) throw new Error("Invalid captured geometry identity or material model.");
     entries += mesh.positions.length + mesh.indices.length;
     if (entries > GEOMETRY_PRODUCTION_LIMITS.maxNumericEntries) throw new Error("Captured geometry exceeds its numeric budget.");

@@ -14,6 +14,7 @@ import { exportIfcPropertyEdits } from "../lib/ifcPropertyAuthoring";
 import { constrainedSurveySurface, importGeoTiffDem, importLas, importSurveyCsv, inspectSurveyCoordinateMetadata, prepareSurveyForTerrain, routeSurfaceDrainage, transformSurveyPoint, type SurveyConstraints, type SurveyImport, type SurveySurface } from "../lib/surveyExchange";
 import { advancedCivilCsv, exampleAdvancedAlignment } from "../lib/civilAlignment";
 import { analyzeAdvancedCivilExchange, buildAdvancedCivilLandXml, captureAdvancedCivilExchange, parseAdvancedCivilExchange, serializeAdvancedCivilExchange, type AdvancedCivilExchange, type AdvancedCivilExchangeAnalysis } from "../lib/advancedCivilExchange";
+import { openingLinks } from "../lib/ifcOpenings";
 import { inspectGeometryScene, type GeometryScene } from "../lib/meshGeometry";
 import { civilInputErrorMessage } from "../lib/guidedEngineering";
 
@@ -99,7 +100,8 @@ function Plan({ lines }: { lines: number[][] }) {
   const scale = 560 / Math.max(maxX - minX, maxY - minY, 1), path = (line: number[]) => line.reduce<string>((s, value, i) => i % 2 ? `${s},${580 - (value - minY) * scale} ` : `${s}${20 + (value - minX) * scale}`, "");
   return <svg role="img" aria-label="Plan projection in source horizontal coordinates" viewBox="0 0 600 600" className="max-h-96 w-full rounded-xl bg-slate-950">{lines.slice(0, 2000).map((line, i) => <polyline key={i} points={path(line)} fill="none" stroke="#67e8f9" strokeWidth="1" />)}</svg>;
 }
-function Findings({ report }: { report: BimValidationReport }) { return <div className="space-y-2"><Badge tone={report.status === "fail" ? "rose" : report.status === "incomplete" ? "amber" : "emerald"}>{report.status} · {report.checkedProducts} checked products</Badge><p className="text-xs text-slate-400">Implementation subset report; certification is not asserted. Showing up to 200 of {report.findings.length} findings.</p><ul className="max-h-80 space-y-1 overflow-auto text-xs">{report.findings.slice(0, 200).map((finding, i) => <li key={i} className="rounded bg-slate-950 p-2"><strong>{finding.status}: {finding.specification}</strong> {finding.globalId && <code>{finding.globalId}</code>} — {finding.message}</li>)}</ul></div>; }
+function Findings({ report }: { report: BimValidationReport }) { return <div className="space-y-2">{report.metadataNotices?.length ? <details><summary>Separate metadata limitations ({report.metadataNotices.length})</summary>
+  {report.metadataNotices.map(s => <p key={s} className="text-xs text-amber-200">{s}</p>)}</details> : null}<Badge tone={report.status === "fail" ? "rose" : report.status === "incomplete" ? "amber" : "emerald"}>{report.status} · {report.checkedProducts} checked products</Badge><p className="text-xs text-slate-400">Implementation subset report; certification is not asserted. Showing up to 200 of {report.findings.length} findings.</p><ul className="max-h-80 space-y-1 overflow-auto text-xs">{report.findings.slice(0, 200).map((finding, i) => <li key={i} className="rounded bg-slate-950 p-2"><strong>{finding.status}: {finding.specification}</strong> {finding.globalId && <code>{finding.globalId}</code>} — {finding.message}</li>)}</ul></div>; }
 
 function geometryScene(meshes: GeometryScene["meshes"], warnings: string[]): GeometryScene {
   let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity, triangleCount = 0;
@@ -108,7 +110,9 @@ function geometryScene(meshes: GeometryScene["meshes"], warnings: string[]): Geo
   const target: [number, number, number] = [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2], span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1);
   return inspectGeometryScene({ version: 1, units: "m", meshes, camera: { target, position: [target[0] + span, target[1] + span, target[2] + span], up: [0, 1, 0], fov: 50 }, warnings });
 }
-function ifcScene(document: IfcDocument): GeometryScene { return geometryScene(document.products.flatMap(p => p.meshes.map((m, i) => ({ id: `${p.globalId}:${i}`, sourceId: p.globalId, positions: m.vertices.map((v, j) => j % 3 === 1 ? m.vertices[j + 1] : j % 3 === 2 ? -m.vertices[j - 1] : v), indices: m.triangles, material: { color: [.7, .75, .8] as [number, number, number], emission: [0, 0, 0] as [number, number, number], model: "diffuse" as const, ior: 1.5 } }))), [...document.issues, ...document.products.flatMap(p => p.issues.map(issue => `${p.globalId}: ${issue}`)), "IFC Z-up converted to Y-up: x=X, y=Z, z=-Y."]); }
+function ifcScene(document: IfcDocument): GeometryScene {
+  const links = openingLinks(document, p => p.globalId + ":0");
+  return geometryScene(document.products.flatMap(p => p.meshes.map((m, i) => ({ id: `${p.globalId}:${i}`, sourceId: p.globalId, ...(links.has(p.stepId) ? { opening: links.get(p.stepId) } : {}), positions: m.vertices.map((v, j) => j % 3 === 1 ? m.vertices[j + 1] : j % 3 === 2 ? -m.vertices[j - 1] : v), indices: m.triangles, material: { color: [.7, .75, .8] as [number, number, number], emission: [0, 0, 0] as [number, number, number], model: "diffuse" as const, ior: 1.5 } }))), [...document.issues, ...document.products.flatMap(p => p.issues.map(issue => `${p.globalId}: ${issue}`)), "IFC Z-up converted to Y-up: x=X, y=Z, z=-Y."]); }
 
 export function ExchangeWorkbench() {
   const [tab, setTab] = useState<ExchangeTab>("bim"), [error, setError] = useState(""), [busy, setBusy] = useState(false);

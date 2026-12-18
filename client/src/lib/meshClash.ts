@@ -1,7 +1,8 @@
+import { splitOpeningContacts, type OpeningContact } from "./openingContacts";
 import { boundsOf, boundsOverlap, buildBvh, cross3, dot3, normalize3, rayBounds, rayTriangle, sceneTriangles, sub3, type Bounds3, type BvhNode, type GeometryMesh, type GeometryScene, type Triangle, type Vec3 } from "./meshGeometry";
 
 export interface MeshClash { a: string; b: string; meshA: string; meshB: string; kind: "surface-intersection" | "coplanar-contact" | "solid-containment"; point: Vec3 }
-export interface MeshClashReport { complete: boolean; clashes: MeshClash[]; triangleTests: number; candidatePairs: number; openMeshes: string[]; warnings: string[]; toleranceM: number }
+export interface MeshClashReport { openingContacts?: OpeningContact[]; complete: boolean; clashes: MeshClash[]; triangleTests: number; candidatePairs: number; openMeshes: string[]; warnings: string[]; toleranceM: number }
 
 /** Triangle SAT includes in-plane axes so coplanar disjoint triangles are rejected. */
 function triangleContact(a: Triangle, b: Triangle, tolerance: number): "surface-intersection" | "coplanar-contact" | null {
@@ -107,6 +108,10 @@ export function detectMeshClashes(scene: GeometryScene, toleranceM = 1e-6): Mesh
     }
   } catch (failure) { report.complete = false; report.warnings.push(failure instanceof Error ? failure.message : "Clash calculation interrupted."); }
   if (triangles.length !== scene.meshes.reduce((sum, mesh) => sum + mesh.indices.length / 3, 0)) report.warnings.push("Degenerate triangles were excluded.");
+  if (scene.meshes.some(m => m.opening)) {
+    Object.assign(report, splitOpeningContacts(scene.meshes, report.clashes, toleranceM));
+    report.warnings.push("Declared IFC opening contacts are listed separately for review. Rectangular proxy fit does not verify clearances. Other contacts remain candidates.");
+  }
   return report;
 }
 function intersectionBounds(a: Bounds3, b: Bounds3): Bounds3 {
