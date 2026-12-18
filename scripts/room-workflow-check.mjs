@@ -157,15 +157,7 @@ try {
       next.setDefaultTimeout(15000);
       const click = name => next.getByRole("button",{name, exact:true}).first().click();
       await next.goto('/login');
-      await click('Email code');
-      await next.getByLabel('Email or username',{exact:true}).fill(email);
-      const response = next.waitForResponse(r => r.url() === baseURL + '/api/auth/otp/request').then(r=>r.json());
-      await click('Send me a code');
-      const {devOtp} = await response;
-      assert.ok(/^\d{6}$/.test(devOtp), 'Expected simulated mail on loopback');
-      await next.getByLabel('6-digit code',{exact:true}).fill(devOtp);
-      await click('Sign in with code');
-      await next.waitForURL('**/dashboard');
+      await signInToStudio(next, baseURL, '/dashboard', {email, otp:true});
       await click('New project');
       assert.equal(await next.getByText('Use browser drawing',{exact:true}).count(),0);
       await next.getByLabel('Project name',{exact:true}).fill('Room from phone');
