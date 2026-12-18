@@ -14,7 +14,7 @@ import "../components/workspace.css";
 import { clearGuestDrawing, privacyRequest, temporaryStore } from "../lib/guestPrivacy";
 import { download as downloadRequest } from "../lib/download";
 
-export default function LocalStudio({trial, guide}: {trial?:Design; guide?:React.ReactNode}) {
+export default function LocalStudio({trial, guide, onTrialEdit}: {trial?:Design; onTrialEdit?:()=>void; guide?:React.ReactNode}) {
   const [temporary]=useState(()=>trial || new URLSearchParams(location.search).get("device")==="shared" ? temporaryStore() : null);
   const browserStore=()=>temporary ?? window.localStorage;
   const [initial] = useState(() => openDrawing(browserStore));
@@ -90,6 +90,7 @@ export default function LocalStudio({trial, guide}: {trial?:Design; guide?:React
   }, [recovery, design, dirty, open]);
 
   function edit(next: Design) {
+    if (trial && current.current !== next) onTrialEdit?.();
     current.current = next;
     setDesign(next);
     setDirty(true);

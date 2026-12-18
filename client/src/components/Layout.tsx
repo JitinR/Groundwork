@@ -35,7 +35,8 @@ export function Layout() {
   const drawer = useRef<HTMLElement>(null);
   const shellContent = useRef<HTMLDivElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
-  const currentPage = NAV.find((item) => location.pathname.startsWith(item.to))?.label ?? "Design studio";
+  const navigation = user?.trial ? NAV.filter(item => item.to !== "/billing") : NAV;
+  const currentPage = navigation.find((item) => location.pathname.startsWith(item.to))?.label ?? "Design studio";
   const displayName = user?.username || user?.email.split("@")[0] || "Your workspace";
   const initials = displayName.replace(/[^a-zA-Z0-9]/g, "").slice(0, 2).toUpperCase() || "GW";
 
@@ -91,9 +92,9 @@ export function Layout() {
         <div className="studio-workspace-label"><span className="studio-workspace-mark"><NavIcon d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5m-9 5v8" /></span><div><strong>My workspace</strong><span>Architecture & design</span></div><span className="studio-workspace-dot" /></div>
         <nav className="studio-nav" aria-label="Primary navigation">
           <p className="studio-nav-heading">Design workspaces</p>
-          {NAV.slice(0, 4).map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => cn("studio-nav-link", isActive && "is-active")}><NavIcon d={item.icon} /><span>{item.label}</span>{item.to === "/dashboard" && <span className="studio-nav-shortcut">01</span>}</NavLink>)}
+          {navigation.slice(0, 4).map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => cn("studio-nav-link", isActive && "is-active")}><NavIcon d={item.icon} /><span>{item.label}</span>{item.to === "/dashboard" && <span className="studio-nav-shortcut">01</span>}</NavLink>)}
           <p className="studio-nav-heading studio-nav-heading-manage">Manage</p>
-          {NAV.slice(4).map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => cn("studio-nav-link", isActive && "is-active")}><NavIcon d={item.icon} /><span>{item.label}</span></NavLink>)}
+          {navigation.slice(4).map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => cn("studio-nav-link", isActive && "is-active")}><NavIcon d={item.icon} /><span>{item.label}</span></NavLink>)}
         </nav>
         <div className="studio-sidebar-bottom">
           <div className="studio-sidebar-note"><div className="studio-mini-model" aria-hidden="true"><i /><i /><i /></div><p>Space for your<br /><strong>next big idea.</strong></p></div>

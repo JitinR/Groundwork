@@ -1,4 +1,4 @@
-import { inspectGeometryScene, MAX_SCENE_TRIANGLES, type Bounds3, type GeometryMesh, type GeometryScene, type MeshMaterial, type Vec3 } from "./meshGeometry";
+import { geometryMeshFields, inspectOpeningLink, openingReservation, inspectGeometryScene, MAX_SCENE_TRIANGLES, type Bounds3, type GeometryMesh, type GeometryScene, type MeshMaterial, type Vec3 } from "./meshGeometry";
 import { inspectGeometryManifest, type GeometryManifest } from "./geometryPipeline";
 import type { WorkspaceArtifact } from "./workspaceApi";
 
@@ -52,7 +52,7 @@ async function digest(blob: Blob, signal?: AbortSignal): Promise<string> {
   const hash = await globalThis.crypto.subtle.digest("SHA-256", bytes); checkAbort(signal);
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
 }
-function freezeMesh(mesh: GeometryMesh): GeometryMesh { Object.freeze(mesh.positions); Object.freeze(mesh.indices); Object.freeze(mesh.material.color); Object.freeze(mesh.material.emission); Object.freeze(mesh.material); return Object.freeze(mesh); }
+function freezeMesh(mesh: GeometryMesh): GeometryMesh { if (mesh.opening) Object.freeze(mesh.opening); Object.freeze(mesh.positions); Object.freeze(mesh.indices); Object.freeze(mesh.material.color); Object.freeze(mesh.material.emission); Object.freeze(mesh.material); return Object.freeze(mesh); }
 function freezeScene(scene: GeometryScene): GeometryScene { for (const mesh of scene.meshes) freezeMesh(mesh); Object.freeze(scene.meshes); Object.freeze(scene.camera.position); Object.freeze(scene.camera.target); Object.freeze(scene.camera.up); Object.freeze(scene.camera); Object.freeze(scene.warnings); return Object.freeze(scene); }
 function freezeBounds(bounds: Bounds3): Bounds3 { Object.freeze(bounds.min); Object.freeze(bounds.max); return Object.freeze(bounds); }
 const numericText = (value: number) => Object.is(value, -0) ? "-0" : String(value);
@@ -83,11 +83,13 @@ async function capture(value: unknown, options: GeometryProductionOptions): Prom
   let decodedBytes = baseDecoded, triangles = 0, numericEntries = 0, serializedMeshes = 0;
   await yieldWork(options.signal);
   for (let meshIndex = 0; meshIndex < meshCount; meshIndex++) {
-    const raw = record(own(inputMeshes, String(meshIndex)), ["id", "sourceId", "positions", "indices", "material"], "mesh"), id = text(raw.id, 240, "mesh id"), sourceId = text(raw.sourceId, 240, "source id");
+    const item = own(inputMeshes, String(meshIndex));
+    const raw = record(item, geometryMeshFields(item), "mesh"), id = text(raw.id, 240, "mesh id"), sourceId = text(raw.sourceId, 240, "source id");
     if (ids.has(id)) throw new Error("Geometry mesh ids must be unique."); ids.add(id);
     const inputPositions = array(raw.positions, MAX_SCENE_TRIANGLES * 9, "positions"), inputIndices = array(raw.indices, MAX_SCENE_TRIANGLES * 3, "indices"), positionsLength = inputPositions.length, indicesLength = inputIndices.length;
     if (!positionsLength || positionsLength % 3 || !indicesLength || indicesLength % 3) throw new Error("Meshes require nonempty xyz positions and triangle indices.");
-    const reservation = 16 * (positionsLength + indicesLength) + 2 * (id.length + sourceId.length) + 2048;
+    const opening = inspectOpeningLink(raw);
+    const reservation = openingReservation(opening) + 16 * (positionsLength + indicesLength) + 2 * (id.length + sourceId.length) + 2048;
     numericEntries += positionsLength + indicesLength; triangles += indicesLength / 3; decodedBytes += reservation;
     if (baseDecoded + reservation > GEOMETRY_PRODUCTION_LIMITS.chunkDecodedBytes || numericEntries > GEOMETRY_PRODUCTION_LIMITS.maxNumericEntries || triangles > MAX_SCENE_TRIANGLES || decodedBytes > GEOMETRY_PRODUCTION_LIMITS.sourceDecodedBytes) throw new Error("Whole-mesh/source decoded or triangle budgets exceeded; author a smaller source scene or split an oversized mesh.");
     const rawMaterial = record(raw.material, ["color", "emission", "model", "ior"], "material"), model = rawMaterial.model;
@@ -107,8 +109,10 @@ async function capture(value: unknown, options: GeometryProductionOptions): Prom
       if ((index + 1) % GEOMETRY_PRODUCTION_LIMITS.yieldEntries === 0) await yieldWork(options.signal);
     }
     if (inputPositions.length !== positionsLength || inputIndices.length !== indicesLength) throw new Error("Source arrays changed while being captured; cancel and regenerate from stable inputs.");
-    json.append(`],"material":${materialJson(material)}}`);
-    const mesh = freezeMesh({ id, sourceId, positions, indices, material }), blob = json.blob(); serializedMeshes += blob.size;
+    json.append(`],"material":${materialJson(material)}`);
+    if (opening) json.append(`,"opening":${JSON.stringify(opening)}`);
+    json.append("}");
+    const mesh = freezeMesh({ id, sourceId, positions, indices, material, ...(opening ? { opening } : {}) }), blob = json.blob(); serializedMeshes += blob.size;
     if (serializedMeshes > GEOMETRY_PRODUCTION_LIMITS.sourceBytes) throw new Error("Serialized source geometry exceeds 32 MB.");
     meshes.push(mesh); meshBlobs.push(blob); meshDecoded.push(reservation); meshBounds.push(freezeBounds(bounds));
     options.onProgress?.({ stage: "capture", completedMeshes: meshIndex + 1, totalMeshes: meshCount }); await yieldWork(options.signal);

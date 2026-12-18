@@ -2,7 +2,7 @@ import { IFC_METADATA_PRODUCT_CLASSES, IFC_SUPPORTED_SCHEMAS, type IfcDocument, 
 import { createIfcMeasureNormalizer, idsFloatEquivalent, isIfcMeasureType, parseIdsFloatLiteral, parseIdsMeasureLiteral, supportsIfcMeasureType, type IfcMeasureNormalizer } from "./ifcMeasureUnits";
 
 export interface BimFinding { specification: string; globalId?: string; status: "pass" | "fail" | "unsupported"; message: string }
-export interface BimValidationReport { status: "pass" | "fail" | "incomplete"; findings: BimFinding[]; checkedProducts: number; certification: false }
+export interface BimValidationReport { metadataNotices?: string[]; status: "pass" | "fail" | "incomplete"; findings: BimFinding[]; checkedProducts: number; certification: false }
 type Facet = { kind: "entity" | "attribute" | "property"; name: string; propertySet?: string; value?: string; predefinedType?: string; dataType?: string; expectedPrimitive?: string | number | boolean; cardinality: "required" | "optional" | "prohibited" };
 interface Specification { name: string; versions: string[]; applicability: Facet[]; requirements: Facet[]; min: number; max: number }
 const NS = "http://standards.buildingsmart.org/IDS";
@@ -52,10 +52,15 @@ function predefinedTypes(p: IfcProduct): string[] {
   const custom = type?.predefinedType ? type.elementType : p.attributes.ObjectType;
   return raw === "USERDEFINED" ? custom ? [custom] : [] : [raw];
 }
+// Direct occurrence attributes are read from the product, independently of property sets.
+export function dependsOnMetadata(facets: readonly Pick<Facet,"kind"|"name"|"predefinedType">[]) {
+  return facets.some(f => f.kind === "property" || f.predefinedType !== undefined ||
+    (f.kind === "attribute" && !["Name","GlobalId","Description","ObjectType"].includes(f.name)));
+}
 function matches(p: IfcProduct, f: Facet, normalizeMeasure: IfcMeasureNormalizer): boolean {
   const v = field(p, f);
   if (f.kind === "entity") return v === f.name && (f.predefinedType === undefined || predefinedTypes(p).includes(f.predefinedType));
-  if (f.kind === "attribute") return exists(p, f) && v !== "" && (f.value === undefined || v === f.value);
+  if (f.kind === "attribute") return exists(p, f) && !!v?.trim() && (f.value === undefined || v === f.value);
   const value = property(p, f); if (!value || !value.supported || value.value === null || value.value === "" || value.propertySet !== f.propertySet || value.name !== f.name) return false;
   if (f.dataType !== undefined && value.dataType !== f.dataType) return false;
   if (f.value === undefined) return true;
@@ -72,6 +77,7 @@ export function validateIds(document: IfcDocument, xml: string): BimValidationRe
   const containers = children(dom.documentElement, "specifications"); if (containers.length !== 1 || Array.from(containers[0].children).some(c => c.namespaceURI !== NS || c.localName !== "specification")) throw new Error("IDS requires one specifications group containing only IDS specifications.");
   const normalizeMeasure = createIfcMeasureNormalizer(document);
   const importedSteps = new Set(document.products.map(p => p.stepId)), omittedTypes = new Set([...document.entities.values()].filter(e => !importedSteps.has(e.id)).map(e => e.type));
+  const notices = new Set<string>();
   const finding: BimFinding[] = [], checked = new Set<string>(), nodes = children(containers[0], "specification"); let checks = 0;
   const globalIds = new Set<string>(); for (const p of document.products) { if (globalIds.has(p.globalId)) finding.push({ specification: "Model identity", globalId: p.globalId, status: "unsupported", message: "Duplicate GlobalId prevents unambiguous IDS product identity." }); globalIds.add(p.globalId); }
   if (!nodes.length || nodes.length > 100) throw new Error("IDS needs 1–100 specifications.");
@@ -94,7 +100,9 @@ export function validateIds(document: IfcDocument, xml: string): BimValidationRe
       if (omittedTypes.has(entityFacet.name)) throw new Error(`Entity ${entityFacet.name} includes records outside the imported metadata product subset.`);
       const checkedFacets = [...specification.applicability, ...specification.requirements];
       for (const p of document.products) if (p.type === entityFacet.name) {
-        if (p.metadataIssues?.length) throw new Error(`Product ${p.globalId} has incomplete/ambiguous metadata: ${p.metadataIssues[0].slice(0, 500)}`);
+        if (p.metadataIssues?.length && !dependsOnMetadata(checkedFacets) && notices.size < 100)
+          notices.add(`${p.globalId} · Outside the requested attributes · ${p.metadataIssues[0].slice(0,250)}`);
+        if (p.metadataIssues?.length && dependsOnMetadata(checkedFacets)) throw new Error(`Product ${p.globalId} has incomplete/ambiguous metadata: ${p.metadataIssues[0].slice(0, 500)}`);
         for (const facet of checkedFacets) {
           if (++checks > 200000) throw new Error("IDS metadata preflight/check budget exceeded.");
           if (facet.kind === "entity" && facet.predefinedType !== undefined && p.predefinedTypeSupported !== true) throw new Error(`PredefinedType for ${p.type} is outside the resolved occurrence/type metadata subset.`);
@@ -128,7 +136,7 @@ export function validateIds(document: IfcDocument, xml: string): BimValidationRe
     if (!applicable.length && specification.min === 0) finding.push({ specification: name, status: "pass", message: specification.max === 0 ? "No matching products; prohibited applicability is satisfied." : "No matching products; applicability is optional." });
   }
   const unsupported = finding.some(f => f.status === "unsupported");
-  return { status: unsupported ? "incomplete" : finding.some(f => f.status === "fail") ? "fail" : "pass", findings: finding, checkedProducts: checked.size, certification: false };
+  return { ...(notices.size ? {metadataNotices:[...notices]} : {}), status: unsupported ? "incomplete" : finding.some(f => f.status === "fail") ? "fail" : "pass", findings: finding, checkedProducts: checked.size, certification: false };
 }
 
 export function inspectBimGeometry(document: IfcDocument): BimValidationReport {

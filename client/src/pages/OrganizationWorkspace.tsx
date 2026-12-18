@@ -126,6 +126,7 @@ function OrganizationWorkspaceContent() {
     const result = await getOrganization(id);
     if (!mounted.current || token !== loadToken.current || selectedOrganization.current !== id) return;
     setDetail(result); setName(result.organization.name); setSeatLimit(result.organization.seatLimit); setRetention(result.organization.auditRetentionDays);
+    if (user?.trial) { setBilling(null); return; }
     try {
       const b = await getOrganizationBilling(id);
       if (mounted.current && token === loadToken.current && selectedOrganization.current === id) {
@@ -137,7 +138,7 @@ function OrganizationWorkspaceContent() {
     } catch {
       if (mounted.current && token === loadToken.current && selectedOrganization.current === id) setBilling(null);
     }
-  }, []);
+  }, [user?.trial]);
   useEffect(() => { let live = true; void refreshList().then((items) => { if (live && items[0]) setOrganizationId(items[0].id); }).catch((failure: unknown) => { if (live) setError(failure instanceof Error ? failure.message : "Could not load organizations"); }); return () => { live = false; }; }, [refreshList]);
   useEffect(() => {
     setDetail(null); setBilling(null); setAcceptTermReplacement(false); setCoordinationProjectId(""); setIssuer(""); setClientId(""); setClientSecret(""); setRedirectUri(""); setSsoEnabled(false); setError("");

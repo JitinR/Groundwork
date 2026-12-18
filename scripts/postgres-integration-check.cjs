@@ -91,7 +91,9 @@ async function run() {
       VALUES(?,?,?,1,?,?,'IN',?,?,?)`).run(id, `${id}@example.invalid`, id === 'pg-owner' ? 'pg_owner' : null, hashed.salt, hashed.hash, now(), now(), now());
     const owner = new Client();
     assert.equal((await owner.request('POST','/api/auth/login',{ email:'PG-OWNER@EXAMPLE.INVALID', password })).status,200);
-    assert.equal((await owner.request('GET','/api/auth/me')).data.user.id,'pg-owner');
+    const sessionUser = (await owner.request('GET','/api/auth/me')).data.user;
+    assert.equal(sessionUser.id,'pg-owner');
+    assert.equal(sessionUser.trial,trial ? true : undefined);
     if (trial) {
       const health = await owner.request('GET','/api/health');
       assert.equal(health.data.trial,true);

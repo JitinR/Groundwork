@@ -24,7 +24,7 @@ export function rateLimitIdentity(address: string): string {
 export function sharedRateLimiter(options: {
   namespace: string; limit: number; windowMs: number; message: string;
   database?: Db; clock?: () => number;
-  identity?: (request: Request) => string;
+  identity?: (request: Request) => string | Promise<string>;
 }): RequestHandler {
   const database = options.database ?? db;
   const clock = options.clock ?? Date.now;
@@ -34,7 +34,7 @@ export function sharedRateLimiter(options: {
       const time = clock();
       const start = Math.floor(time / options.windowMs) * options.windowMs;
       const reset = Math.ceil((start + options.windowMs - time) / 1000);
-      const subject = options.identity ? options.identity(req) : rateLimitIdentity(req.ip || req.socket.remoteAddress || "unknown");
+      const subject = options.identity ? await options.identity(req) : rateLimitIdentity(req.ip || req.socket.remoteAddress || "unknown");
       const identity = createHmac("sha256", MASTER_KEY).update(`rate:v1:${options.namespace}:${subject.slice(0, 256)}`).digest("hex");
       const result = await database.prepare(`INSERT INTO runtime_rate_windows (bucket_key,window_start,hits,expires_at)
         VALUES (?,?,1,?) ON CONFLICT(bucket_key,window_start) DO UPDATE SET hits=runtime_rate_windows.hits+1 RETURNING hits`)

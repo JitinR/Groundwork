@@ -1,21 +1,21 @@
 import { useState } from "react";
-import type { ConstructionPhase, MepDesign, MepElement, MepElementKind, MepSystemType } from "../types";
+import type { RoomConfig, ConstructionPhase, MepDesign, MepElement, MepElementKind, MepSystemType } from "../types";
 import { Button, Input, Select, Toggle } from "./ui";
-import { DEFAULT_MEP_PLANNING, MEP_KINDS, buildMepReport, makeMepElement, mepClashWarnings, mepPlanningSummary, normalizeMep } from "../lib/mep";
+import { DEFAULT_MEP_PLANNING, MEP_KINDS, buildMepReport, makeMepElement, mepClashWarnings, mepPlanningSummary, planningForRoom } from "../lib/mep";
 import { familyForId, familyForMepKind, familyMetadata } from "../lib/families";
 import { analyzeMepNetwork, autoConnectMepSystem, defaultSystem } from "../lib/mepNetwork";
 
-export function MepPanel({ value, onChange, phases }: { value: MepDesign | undefined; onChange: (value: MepDesign) => void; phases?: ConstructionPhase[] }) {
-  const mep = normalizeMep(value);
+export function MepPanel({ value, onChange, phases, room }: { room?: RoomConfig; value: MepDesign | undefined; onChange: (value: MepDesign) => void; phases?: ConstructionPhase[] }) {
+  const { mep, source, mismatch } = planningForRoom(value, room);
   const phaseOptions = phases?.slice(0, 1000);
   const [kind, setKind] = useState<MepElementKind>("duct");
   const [connectSystem, setConnectSystem] = useState<MepSystemType>("hvac-supply");
   const planning = mep.planning ?? DEFAULT_MEP_PLANNING;
   const summary = mepPlanningSummary(mep);
   const network = analyzeMepNetwork(mep);
-  const patchPlanning = (key: keyof typeof planning, next: number) => onChange({ ...mep, planning: { ...planning, [key]: Math.max(next, 0) } });
+  const patchPlanning = (key: keyof typeof planning, next: number) => onChange({ ...mep, planningSource: room && (key === "areaM2" || key === "ceilingHeightM") ? "manual" : mep.planningSource, planning: { ...planning, [key]: Math.max(next, 0) } });
   const exportReport = () => {
-    const blob = new Blob([buildMepReport(mep)], { type: "text/plain;charset=utf-8" }); const url = URL.createObjectURL(blob); const link = document.createElement("a");
+    const blob = new Blob([buildMepReport(mep, room)], { type: "text/plain;charset=utf-8" }); const url = URL.createObjectURL(blob); const link = document.createElement("a");
     link.href = url; link.download = "preliminary-mep-report.txt"; link.click(); URL.revokeObjectURL(url);
   };
   const patch = (id: string, next: Partial<MepElement>) => onChange({ ...mep, elements: mep.elements.map((item) => item.id === id ? { ...item, ...next } : item) });
@@ -24,7 +24,13 @@ export function MepPanel({ value, onChange, phases }: { value: MepDesign | undef
     <Toggle checked={mep.enabled} onChange={(enabled) => onChange({ ...mep, enabled })} label="Show MEP layer" />
      <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
       <div className="flex items-center justify-between"><p className="text-sm font-semibold text-slate-200">Planning inputs</p><Button size="sm" variant="secondary" onClick={exportReport}>Download report</Button></div>
-      <div className="grid grid-cols-2 gap-2"><Input label="Area (m²)" type="number" min={0} step={1} value={planning.areaM2} onChange={(e) => patchPlanning("areaM2", Number(e.target.value) || 0)} /><Input label="Ceiling (m)" type="number" min={0} step={0.1} value={planning.ceilingHeightM} onChange={(e) => patchPlanning("ceilingHeightM", Number(e.target.value) || 0)} /><Input label="Occupants" type="number" min={0} step={1} value={planning.occupancy} onChange={(e) => patchPlanning("occupancy", Number(e.target.value) || 0)} /><Input label="Air changes / h" type="number" min={0} step={0.5} value={planning.airChangesPerHour} onChange={(e) => patchPlanning("airChangesPerHour", Number(e.target.value) || 0)} /><Input label="Cooling W/m²" type="number" min={0} step={5} value={planning.coolingLoadWPerM2} onChange={(e) => patchPlanning("coolingLoadWPerM2", Number(e.target.value) || 0)} /><Input label="Duct velocity (m/s)" type="number" min={0} step={0.5} value={planning.designAirVelocityMps} onChange={(e) => patchPlanning("designAirVelocityMps", Number(e.target.value) || 0)} /><Input label="Pipe flow (L/s)" type="number" min={0} step={0.5} value={planning.plumbingFlowLps} onChange={(e) => patchPlanning("plumbingFlowLps", Number(e.target.value) || 0)} /><Input label="Pipe velocity (m/s)" type="number" min={0} step={0.1} value={planning.pipeVelocityMps} onChange={(e) => patchPlanning("pipeVelocityMps", Number(e.target.value) || 0)} /><Input label="Min clearance (m)" type="number" min={0} step={0.05} value={planning.minimumClearanceM} onChange={(e) => patchPlanning("minimumClearanceM", Number(e.target.value) || 0)} /><Input label="Demand factor" type="number" min={0} max={1} step={0.05} value={planning.electricalDemandFactor} onChange={(e) => patchPlanning("electricalDemandFactor", Number(e.target.value) || 0)} /></div>
+      {room && <div className="space-y-2">
+        <p role={mismatch ? "alert" : "status"} className={mismatch ? "text-xs text-amber-300" : "text-xs text-slate-300"}>{source}</p>
+        {mep.planningSource === "manual"
+          ? <Button size="sm" variant="secondary" onClick={() => onChange(planningForRoom({ ...mep, planningSource: "room" }, room).mep)}>Use room dimensions</Button>
+          : <p className="text-xs text-slate-400">Editing area or ceiling creates an independent zone.</p>}
+      </div>}
+      <div className="grid grid-cols-2 gap-2"><Input label="Area (m²)" type="number" min={0} step="any" value={planning.areaM2} onChange={(e) => patchPlanning("areaM2", Number(e.target.value) || 0)} /><Input label="Ceiling (m)" type="number" min={0} step="any" value={planning.ceilingHeightM} onChange={(e) => patchPlanning("ceilingHeightM", Number(e.target.value) || 0)} /><Input label="Occupants" type="number" min={0} step={1} value={planning.occupancy} onChange={(e) => patchPlanning("occupancy", Number(e.target.value) || 0)} /><Input label="Air changes / h" type="number" min={0} step={0.5} value={planning.airChangesPerHour} onChange={(e) => patchPlanning("airChangesPerHour", Number(e.target.value) || 0)} /><Input label="Cooling W/m²" type="number" min={0} step={5} value={planning.coolingLoadWPerM2} onChange={(e) => patchPlanning("coolingLoadWPerM2", Number(e.target.value) || 0)} /><Input label="Duct velocity (m/s)" type="number" min={0} step={0.5} value={planning.designAirVelocityMps} onChange={(e) => patchPlanning("designAirVelocityMps", Number(e.target.value) || 0)} /><Input label="Pipe flow (L/s)" type="number" min={0} step={0.5} value={planning.plumbingFlowLps} onChange={(e) => patchPlanning("plumbingFlowLps", Number(e.target.value) || 0)} /><Input label="Pipe velocity (m/s)" type="number" min={0} step={0.1} value={planning.pipeVelocityMps} onChange={(e) => patchPlanning("pipeVelocityMps", Number(e.target.value) || 0)} /><Input label="Min clearance (m)" type="number" min={0} step={0.05} value={planning.minimumClearanceM} onChange={(e) => patchPlanning("minimumClearanceM", Number(e.target.value) || 0)} /><Input label="Demand factor" type="number" min={0} max={1} step={0.05} value={planning.electricalDemandFactor} onChange={(e) => patchPlanning("electricalDemandFactor", Number(e.target.value) || 0)} /></div>
        <div className="grid grid-cols-2 gap-2 text-xs text-slate-400"><p>Airflow <strong className="text-slate-200">{summary.airflowM3h.toFixed(0)} m³/h</strong></p><p>Cooling <strong className="text-slate-200">{summary.coolingLoadKw.toFixed(2)} kW</strong></p><p>Electrical <strong className="text-slate-200">{summary.demandLoadKw.toFixed(2)} kW demand</strong></p><p>Duct capacity <strong className="text-slate-200">{summary.ductCapacityM3h.toFixed(0)} m³/h</strong></p><p>Pipe capacity <strong className="text-slate-200">{summary.pipeCapacityLps.toFixed(1)} L/s</strong></p><p>Duct loss screen <strong className="text-slate-200">{summary.ductPressureLossPa.toFixed(0)} Pa</strong></p><p>Pipe loss screen <strong className="text-slate-200">{summary.pipePressureLossPa.toFixed(0)} Pa</strong></p><p>Connected routes <strong className="text-slate-200">{summary.connectedSystems}</strong></p></div>
     </div>
     <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3">

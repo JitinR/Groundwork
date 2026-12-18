@@ -56,6 +56,10 @@ test("sign-in resumes only a known studio, preserving shared-device mode and the
   assert.equal(studioEntry("/design", "?device=shared", hash), "/design?device=shared" + hash);
   assert.equal(studioEntry("/trial/", "?returnTo=other", ""), "/trial");
   assert.equal(studioEntry("/design", "?device=shared", "#other"), "/design?device=shared");
+  assert.equal(studioEntry("/trial/monitor","",""),"/trial/monitor");
+  const invitation = "#group=" + "a".repeat(32);
+  assert.equal(studioEntry("/trial","",invitation),"/trial"+invitation);
+  assert.equal(studioEntry("/trial","",invitation+"/other"),"/trial");
   assert.equal(studioEntry("/dashboard", "", ""), null);
   for (const target of ["/design", "/trial", "/design?device=shared", "/design" + hash]) {
     assert.equal(studioDestination(target), target);

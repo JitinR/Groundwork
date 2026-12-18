@@ -31,7 +31,7 @@ async function run() {
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-swiftshader'] });
+  const browser = await chromium.launch({ channel: process.env.GROUNDWORK_REVIEW_ENGINE === 'chromium' ? undefined : 'chrome', headless: true, args: ['--enable-unsafe-swiftshader'] });
   const out = path.join(root, 'artifacts');
   fs.mkdirSync(out, { recursive: true });
   const errors = [];
@@ -56,10 +56,14 @@ async function run() {
     await page.getByLabel('Email or username', { exact: true }).fill('browser-qa@example.invalid');
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/design');
+    await page.locator('.local-studio .cad-workspace').waitFor();
+    assert.equal(await page.evaluate(async () => (await fetch('/api/auth/me')).status), 200);
+    await page.goto(base + '/dashboard', { waitUntil: 'domcontentloaded' });
     await page.waitForURL('**/dashboard');
     await page.getByRole('heading', { level: 1 }).waitFor();
     await page.screenshot({ path: path.join(out, 'integrated-dashboard.png') });
-    results.push('Enter studio → protected redirect → real password sign-in → dashboard, using production session cookies');
+    results.push('Enter studio → protected redirect → real password sign-in → local studio → dashboard, using production session cookies');
     const project = await page.evaluate(async () => {
       const session = await fetch('/api/auth/me').then((response) => response.json());
       const response = await fetch('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-csrf-token': session.csrfToken }, body: JSON.stringify({ name: 'Integration verification', projectType: 'house' }) });
