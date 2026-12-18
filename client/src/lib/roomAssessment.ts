@@ -36,11 +36,13 @@ export function makeRoom(s: RoomSize, split: 0 | 0.5 | 0.6, openings: boolean) {
 // Ground-level plan footprints use millimetres with +Z down the page.
 // A positive Three.js Y rotation sends the X axis towards negative Z.
 export type Footprint = { x:number; z:number; w:number; d:number; rotationDeg:number };
-export function walls(design: Design) {
+export function walls(design: Design, levelId?: string) {
   const levels = cadLevels(design);
+  const level = levels.find(l => l.id === levelId);
   return cadObjects(design).filter(o => o.kind === "wall").flatMap(object => {
     const r = resolveDraft(object, levels);
-    if (Math.abs(r.elevation) > .0001) return [];
+    if (level && object.family?.levelId ? object.family.levelId !== level.id :
+        Math.abs(r.elevation - (level?.elevation ?? 0)) > .0001) return [];
     return [{ object, x: object.x*1000, z: object.z*1000, w:r.width*1000, d:r.depth*1000, rotationDeg:object.rotationDeg }];
   });
 }
@@ -163,6 +165,16 @@ export function suggestPosition(design:Design, item:FurnitureItem) {
   for (const x of [-.25,.25,0,-.34,.34]) for (const z of [-.24,0,.24]) {
     const next = { ...item, x: Math.round(x*design.room.widthMm), z: Math.round(z*design.room.depthMm) };
     if (!placementIssues(design,next).length) return next;
+  }
+  // Sample the usable centre range, including near-wall gaps missed by the coarse grid.
+  const box = furnitureBox(item);
+  const dx = Math.floor(design.room.widthMm/2 - halfSpan(box,{x:1,z:0}) - 50);
+  const dz = Math.floor(design.room.depthMm/2 - halfSpan(box,{x:0,z:1}) - 50);
+  if (dx >= 0 && dz >= 0) {
+    for (const x of [-1,1,0,-.5,.5]) for (const z of [-1,1,0,-.5,.5]) {
+      const next = { ...item, x:Math.round(x*dx), z:Math.round(z*dz) };
+      if (!placementIssues(design,next).length) return next;
+    }
   }
   return item;
 }

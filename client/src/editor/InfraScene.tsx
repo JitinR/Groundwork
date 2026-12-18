@@ -1,3 +1,4 @@
+import { PlanMeasure } from "./PlanMeasure";
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { createPresentationController, type PresentationApi } from "../lib/presentation";
@@ -22,6 +23,7 @@ import { isSceneObjectVisible, updateScenePhaseVisibility } from "../lib/phaseVi
  */
 export function InfraScene({ infra, activeTool = "select", onSelect, onChange, visualization, onPresentationReady }: { infra: InfraDesign; activeTool?: CadTool; onSelect?: (id: string | null) => void; onChange?: (next: InfraDesign) => void; visualization?: VisualizationSettings; onPresentationReady?: (api: PresentationApi | null) => void }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const projectRef = useRef<(u:number,v:number) => THREE.Vector3 | null>(()=>null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -120,6 +122,10 @@ export function InfraScene({ infra, activeTool = "select", onSelect, onChange, v
       raycaster.setFromCamera(ndc, camera);
       return raycaster.ray.intersectPlane(groundPlane, hitPoint) ? hitPoint.clone() : null;
     };
+    projectRef.current = (u,v) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      return groundAt(rect.left + u*rect.width,rect.top + v*rect.height);
+    };
     const pick = (x: number, y: number) => {
       const rect = renderer.domElement.getBoundingClientRect();
       ndc.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
@@ -199,13 +205,13 @@ export function InfraScene({ infra, activeTool = "select", onSelect, onChange, v
     const animate = () => {
       raf = requestAnimationFrame(animate);
       if (document.hidden) return;
-      const authoredFrame = presentation.update();
+      const authoredFrame = toolRef.current === "measure" || presentation.update();
       if (visualizationRef.current?.walkthrough && !authoredFrame) {
         const t = (visualizationRef.current.time / 100) * Math.PI * 2;
         camera.position.set(Math.cos(t) * span * 0.9, span * 0.35, Math.sin(t) * span * 0.9);
         controls.target.set(0, 0, 0);
       }
-      controls.update();
+      if (toolRef.current !== "measure") controls.update();
       renderer.render(scene, camera);
       reportMetrics();
     };
@@ -258,6 +264,8 @@ export function InfraScene({ infra, activeTool = "select", onSelect, onChange, v
     if (groupRef.current) updateScenePhaseVisibility(groupRef.current, visualization);
   }, [infra, visualization]);
 
-  return <div ref={containerRef} className="relative h-full w-full" style={{ touchAction: "none" }} data-scene="infra" />;
+  return <div ref={containerRef} className="relative h-full w-full" style={{ touchAction: "none" }} data-scene="infra">
+    {activeTool === "measure" && <PlanMeasure project={({u,v}) => projectRef.current(u,v)} />}
+  </div>;
 }
 

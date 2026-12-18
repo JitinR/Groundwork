@@ -1,7 +1,14 @@
-import type { PaymentRecord, User } from "../types";
+import type { PaymentRecord, Project, User } from "../types";
 
 export function activePersonalPlan(user: Pick<User, "plan" | "planExpiresAt"> | null | undefined, timeSeconds = Math.floor(Date.now() / 1000)): string {
   return user && (user.planExpiresAt === null || user.planExpiresAt > timeSeconds) ? user.plan : "free";
+}
+
+export function occupiedFreeSlot<T extends Pick<Project, "personalOwner" | "archived">>(
+  user: Pick<User, "plan" | "planExpiresAt"> | null | undefined, projects: readonly T[] | null,
+) {
+  if (["pro","studio"].includes(activePersonalPlan(user))) return;
+  return projects?.find(p => p.personalOwner && !p.archived);
 }
 
 export function pendingPayPalOrder(payment: PaymentRecord | null, params: URLSearchParams): string | null {

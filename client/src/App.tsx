@@ -13,6 +13,7 @@ const VerifyTwoFactor = lazy(() => import("./pages/VerifyTwoFactor").then((m) =>
 const AuthComplete = lazy(() => import("./pages/AuthComplete").then((m) => ({ default: m.AuthComplete })));
 const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
 const Editor = lazy(() => import("./pages/Editor").then((m) => ({ default: m.Editor })));
+const TrialMonitor = lazy(() => import("./pages/TrialMonitor"));
 const Trial = lazy(() => import("./pages/Trial"));
 const LocalStudio = lazy(() => import("./pages/LocalStudio"));
 const Audit = lazy(() => import("./pages/Audit").then((m) => ({ default: m.Audit })));
@@ -87,6 +88,7 @@ function StudioHome() {
 }
 
 export default function App() {
+  const { user } = useAuth();
   const { pathname } = useLocation();
   useEffect(() => {
     const titles: Record<string, string> = { "/": "A place for your ideas", "/login": "Welcome back", "/signup": "Create your studio", "/verify-2fa": "Verify your account", "/auth/complete": "Completing sign in", "/dashboard": "Your studio", "/geometry": "Geometry & rendering", "/engineering": "Engineering", "/exchange": "BIM & civil exchange", "/organizations": "Your team", "/settings": "Settings", "/billing": "Plans & billing", "/audit": "Activity & audit" };
@@ -100,6 +102,7 @@ export default function App() {
       <Suspense fallback={<FullScreenLoading />}>
       <Routes>
       <Route path="/" element={<StudioHome />} />
+      <Route path="/trial/monitor" element={<Protected><TrialMonitor /></Protected>} />
       <Route path="/trial" element={<Protected><Trial /></Protected>} />
       <Route path="/design" element={<Protected><LocalStudio /></Protected>} />
       <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
@@ -117,8 +120,8 @@ export default function App() {
         <Route path="/editor/:id" element={<Editor />} />
         <Route path="/audit" element={<Audit />} />
         <Route path="/settings" element={<Settings />} />
-        <Route path="/billing" element={<Billing />} />
-        <Route path="/billing/checkout/:paymentId" element={<Checkout />} />
+        <Route path="/billing" element={user?.trial ? <Navigate to="/trial" replace /> : <Billing />} />
+        <Route path="/billing/checkout/:paymentId" element={user?.trial ? <Navigate to="/trial" replace /> : <Checkout />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

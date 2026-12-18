@@ -1,3 +1,6 @@
+import { useLocation } from "react-router-dom";
+import { useAuth } from "../auth";
+import { useTrialPresence } from "../lib/trialPresence";
 import { StudioSignOut } from "../components/StudioSignOut";
 import {useEffect,useState} from "react";
 import {briefs,study,help,tasks,outcomes,trialReport,type Brief,type Outcome} from "../lib/trial";
@@ -17,6 +20,16 @@ function Guide({session,open,setOpen}:{session:Session;open:boolean;setOpen:(val
   const [rating,rate]=useState("");
   const [reuse,again]=useState("Undecided");
   const [saved,mark]=useState(false);
+  const [discarded,setDiscarded]=useState(false);
+  function discard() {
+    setNote("");
+    setErrors(0);
+    setResults(tasks.map(()=>outcomes[0]));
+    rate("");
+    again("Undecided");
+    consent(false);
+    setDiscarded(true);
+  }
   const matches=help.filter(pair=>pair.join(" ").toLowerCase().includes(query.toLowerCase().trim()));
   useEffect(()=>{
     if(!record)return;
@@ -37,24 +50,26 @@ function Guide({session,open,setOpen}:{session:Session;open:boolean;setOpen:(val
         <label>Search help<input type="search" value={query} placeholder="Try furniture or recovery" onChange={e=>search(e.target.value)}/></label>
         {matches.map(([title,body])=><details key={title}><summary>{title}</summary><p>{body}</p></details>)}
         {!matches.length && <p role="status">No topic found. Try “wall” or “save”.</p>}
-        {record && <form onChange={()=>mark(false)} onSubmit={e=>{
+        <p>Need help or want to stop? Tell your facilitator during the appointment. Stop immediately if you see unfamiliar data, a payment request or lost work.</p>
+        {discarded && <p role="status">Recording stopped. Feedback cleared from this tab. Delete any downloaded copies separately.</p>}
+        {record && <form autoComplete="off" onChange={()=>mark(false)} onSubmit={e=>{
           e.preventDefault();
           const report=trialReport(session.brief,results,performance.now()-session.start,errors,+rating,reuse,note);
           download("groundwork-feedback.json",JSON.stringify(report,null,2),"application/json");
           mark(true);
         }}>
-          <h4>Feedback and bug report</h4>
+          <h4>Private feedback</h4>
+          <p>Only you keep this record. Your facilitator will not collect files or personal notes.</p>
+          <Button type="button" variant="ghost" onClick={discard}>Discard feedback and stop recording</Button>
           {tasks.map((task,i)=><label key={task}>{task}<select value={results[i]} onChange={e=>setResults(results.map((v,k)=>i===k?e.target.value as Outcome:v))}>
             {outcomes.map(o=><option key={o}>{o}</option>)}</select></label>)}
           <label>Satisfaction (1 low to 10 high)<input required type="number" min={1} max={10} value={rating} onChange={e=>rate(e.target.value)}/></label>
           <label>Would you use this again?<select value={reuse} onChange={e=>again(e.target.value)}><option>Undecided</option><option>Yes</option><option>No</option></select></label>
-          <label>What happened? Omit names, client data and credentials.<textarea value={note} maxLength={800} onChange={e=>setNote(e.target.value)}/></label>
+          <label>What happened? Omit names, client data and credentials.<textarea autoComplete="off" spellCheck={false} value={note} maxLength={800} onChange={e=>setNote(e.target.value)}/></label>
           <p>Browser errors counted while drawing · {errors}. Feedback downloads to your device. Nothing is submitted.</p>
           <Button type="submit">Download feedback</Button>
-          <Button type="button" variant="ghost" onClick={()=>{setNote("");setErrors(0);setResults(tasks.map(()=>outcomes[0]));rate("");again("Undecided");consent(false)}}>Discard feedback and stop recording</Button>
-          {saved && <p role="status">Download requested. Review the file before sharing it.</p>}
+          {saved && <p role="status">Download requested. Keep this file private on your own device.</p>}
         </form>}
-        <p>No staffed support is available. Stop if a save fails or data looks unfamiliar.</p>
         <a href="/trial">Leave and choose another study</a>
       </div>
     </Modal>
@@ -66,12 +81,28 @@ export default function Trial(){
   const [record,consent]=useState(false);
   const [session,start]=useState<Session>();
   const [open,setOpen]=useState(true);
+  const { user } = useAuth();
+  const group = /^#group=([0-9a-f]{32})$/.exec(useLocation().hash)?.[1];
+  const presence = useTrialPresence(Boolean(session && !open));
+  if (!session && user?.trial && group && !presence.joined) return <main className="trial-page">
+    <header><a href="/">groundwork</a><span>Group practice</span><StudioSignOut mode="picker" /></header>
+    <div className="trial-layout">
+      <section><h1>Join the group</h1><p>Your facilitator sees counts of signed-in accounts, visible editors and recent edits. Use a separate account for each participant.</p></section>
+      <section className="trial-detail"><h2>What you share</h2>
+        <p>Joining links this session to the group. Groundwork records the time your editor was visible and when you made a change. Drawings, files and feedback stay private.</p>
+        <p>The group closes after two hours or when the facilitator ends it. You can sign out at any time.</p>
+        {presence.problem && <p role="alert">{presence.problem}</p>}
+        <button className="trial-start" disabled={presence.busy} onClick={()=>void presence.join(group)}>{presence.busy ? "Joining…" : "Join monitored session"}</button>
+        <a href="/trial">Practice without group monitoring</a>
+      </section>
+    </div>
+  </main>;
   if(session)return <>
-    <LocalStudio trial={session.design} guide={<button className="cad-button" aria-haspopup="dialog" onClick={()=>setOpen(true)}>Trial guide</button>}/>
+    <LocalStudio trial={session.design} onTrialEdit={presence.edited} guide={<>{presence.problem && <span role="status">{presence.problem}</span>}<button className="cad-button" aria-haspopup="dialog" onClick={()=>setOpen(true)}>Trial guide</button></>}/>
     <Guide session={session} open={open} setOpen={setOpen}/>
   </>;
   return <main className="trial-page">
-    <header><a href="/">groundwork</a><span>Practice session</span><StudioSignOut mode="picker" /></header>
+    <header><a href="/">groundwork</a><span>{presence.joined ? "Group monitoring on" : "Practice session"}</span><StudioSignOut mode="picker" /></header>
     <div className="trial-layout">
       <section><h1>Choose a study</h1><p>Explore a sample plan, make a change and review the result. Your practice drawing stays in this tab.</p>
         <div className="trial-options">{briefs.map((b,i)=><button key={b.id} aria-pressed={brief===b} onClick={()=>select(b)}>
@@ -92,9 +123,9 @@ export default function Trial(){
         </svg>
         <p>{brief.goal}</p></div>
         <p>Use sample data only. This temporary workspace clears when you reload or leave. Downloads remain on your device. Studies are schematic and unsuitable for construction.</p>
-        <label><input type="checkbox" checked={record} onChange={e=>consent(e.target.checked)}/> I agree to record task outcomes, elapsed time, browser error counts and optional feedback in this tab. I can discard or download the record. Nothing is sent automatically.</label>
+        <label><input type="checkbox" checked={record} onChange={e=>consent(e.target.checked)}/> Keep my feedback in this tab, including task results, elapsed time and error counts. Optional. I can discard it or download a private copy. No feedback is sent.</label>
         <button className="trial-start" onClick={()=>start({brief,record,start:performance.now(),design:study(brief)})}>Open study <span aria-hidden="true">↗</span></button>
-        <small>Participation is voluntary. Support is currently unstaffed. <a href="/privacy.html">Privacy</a></small>
+        <small>Participation is voluntary. You can stop at any time. During a scheduled trial, speak to your facilitator for help or to withdraw. <a href="/privacy.html">Privacy</a></small>
       </section>
     </div>
   </main>

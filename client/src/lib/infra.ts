@@ -194,6 +194,13 @@ export interface InfraExtent {
 }
 
 /** Dimensions of the straight, local concept model used for the highway preview and plan. */
+// Put the additional lane on the positive-X side when the count is odd.
+export function highwayLaneSplit(h: HighwayDesign) {
+  const left = Math.floor(h.lanes / 2) * h.laneWidthM;
+  const right = (h.lanes - Math.floor(h.lanes / 2)) * h.laneWidthM;
+  return { left, right, divider: (left - right) / 2 };
+}
+
 export function highwayPlanDimensions(highway: HighwayDesign, location?: InfraDesign["location"]) {
   const length = location?.routeLengthM && location.routeLengthM > 40 ? location.routeLengthM : 800;
   const carriageway = highway.lanes * highway.laneWidthM;
@@ -308,12 +315,11 @@ function buildHighway(h: HighwayDesign, loc: InfraDesign["location"]): THREE.Gro
   // Shoulders
   g.add(prismAt(0, h.embankmentHeightM + 0.01, 0, platform, 0.12, spanZ, shoulderMat));
   // Carriageways (split by median when present)
-  const halfLane = h.lanes / 2;
+  const { left, right, divider } = highwayLaneSplit(h);
   if (median > 0) {
-    const cw = halfLane * h.laneWidthM;
-    g.add(prismAt(-(median / 2 + cw / 2), h.embankmentHeightM + 0.05, 0, cw, 0.14, spanZ, asphalt));
-    g.add(prismAt(median / 2 + cw / 2, h.embankmentHeightM + 0.05, 0, cw, 0.14, spanZ, asphalt));
-    g.add(prismAt(0, h.embankmentHeightM + 0.06, 0, median, 0.16, spanZ, medianMat));
+    g.add(prismAt(divider - (median + left) / 2, h.embankmentHeightM + 0.05, 0, left, 0.14, spanZ, asphalt));
+    g.add(prismAt(divider + (median + right) / 2, h.embankmentHeightM + 0.05, 0, right, 0.14, spanZ, asphalt));
+    g.add(prismAt(divider, h.embankmentHeightM + 0.06, 0, median, 0.16, spanZ, medianMat));
   } else {
     g.add(prismAt(0, h.embankmentHeightM + 0.05, 0, carriage, 0.14, spanZ, asphalt));
   }
@@ -322,8 +328,8 @@ function buildHighway(h: HighwayDesign, loc: InfraDesign["location"]): THREE.Gro
   const laneEdge = (carriage + median) / 2;
   g.add(dashedLine(dashCount, -laneEdge, -spanZ / 2, 0, spanZ / dashCount, 3, 0.18, markMat));
   g.add(dashedLine(dashCount, laneEdge, -spanZ / 2, 0, spanZ / dashCount, 3, 0.18, markMat));
-  if (!median && halfLane > 1) {
-    g.add(dashedLine(dashCount, 0, -spanZ / 2, 0, spanZ / dashCount, 3, 0.2, markMat));
+  if (!median && h.lanes > 2) {
+    g.add(dashedLine(dashCount, divider, -spanZ / 2, 0, spanZ / dashCount, 3, 0.2, markMat));
   }
 
   // Interchanges (diamond ramps)
@@ -703,15 +709,19 @@ export function computeInfraTakeoff(infra: InfraDesign): InfraTakeoff {
   if (infra.kind === "highway") {
     const h = infra.highway!;
     const { length: len, carriageway: carriage, median, formation: embank } = highwayPlanDimensions(h, infra.location);
-    const roadArea = (carriage + 2 * h.shoulderM) * len;
+    const pavementWidth = carriage + 2 * h.shoulderM;
+    const roadArea = pavementWidth * len;
+    const formationArea = embank * len;
+    const pavementBasis = `Pavement including shoulders • ${round(pavementWidth, 4)} m × ${round(len, 4)} m`;
+    const formationBasis = `Formation area • ${round(embank, 4)} m × ${round(len, 4)} m`;
     const earthwork = embank * len * h.embankmentHeightM;
     const asphaltVol = roadArea * (h.pavementThicknessMm / 1000);
-    add("clearance", "Earthwork", "Site clearance & stripping", roadArea * 0.15, "m²", "Roadway width × length × 0.15 strip");
+    add("clearance", "Earthwork", "Site clearance & stripping", roadArea * 0.15, "m²", `${pavementBasis} × 15% provisional allowance. Confirm scope before pricing.`);
     add("earthwork", "Earthwork", "Embankment fill", earthwork, "m³", "Formation width × length × height");
-    add("subgrade", "Pavement", "Subgrade preparation", roadArea, "m²", "Formation area");
+    add("subgrade", "Pavement", "Subgrade preparation", formationArea, "m²", formationBasis);
     add("gsb", "Pavement", "Granular sub-base (GSB)", asphaltVol * 0.6, "m³", "Pavement volume base");
     add("wmm", "Pavement", "Wet mix macadam (base)", asphaltVol * 0.45, "m³", "Pavement volume binder");
-    add("bitumen", "Pavement", h.surface === "bituminous" ? "Bituminous courses (DBM + BC)" : "Concrete pavement (PQC)", asphaltVol, "m³", "Area × pavement thickness");
+    add("bitumen", "Pavement", h.surface === "bituminous" ? "Bituminous courses (DBM + BC)" : "Concrete pavement (PQC)", asphaltVol, "m³", `${pavementBasis} × ${h.pavementThicknessMm / 1000} m`);
     add("shoulder", "Pavement", "Shoulders & kerbs", 2 * h.shoulderM * len, "m²", "Shoulder width × length × 2");
     add("marking", "Finishes", "Road markings & signage", len, "m", "Route length");
     add("median", "Finishes", "Median / divider", median * len, "m²", "Median width × length");
@@ -720,8 +730,9 @@ export function computeInfraTakeoff(infra: InfraDesign): InfraTakeoff {
     summary.push(
       { label: "Route length", value: `${round(len, 0)} m` },
       { label: "Carriageway", value: `${carriage} m (${h.lanes} lanes)` },
-      { label: "Formation width", value: `${round(embank, 1)} m` },
-      { label: "Pavement area", value: `${round(roadArea, 0)} m²` },
+      { label: "Formation width", value: `${round(embank, 4)} m` },
+      { label: "Pavement area", value: `${round(roadArea)} m²` },
+      { label: "Formation area", value: `${round(formationArea)} m²` },
     );
   } else if (infra.kind === "airport") {
     const a = infra.airport!;

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import "./public-experience.css";
 import "./auth-experience.css";
 
@@ -9,6 +9,8 @@ function readMotionPreference(): boolean {
 }
 
 export function AuthShell({ children, stage = "login" }: { children: ReactNode; stage?: "login" | "signup" | "verify" }) {
+  const destination = useLocation().state?.returnTo;
+  const trialEntry = destination === "/trial" || (typeof destination === "string" && destination.startsWith("/trial#group="));
   const [motionRequested, setMotionRequested] = useState(readMotionPreference);
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const motionEnabled = motionRequested && !reducedMotion;
@@ -78,7 +80,11 @@ export function AuthShell({ children, stage = "login" }: { children: ReactNode; 
         <div className="auth-perspective-card" aria-hidden="true"><span className="auth-perspective-cross">+</span><span className="auth-micro-label">A DIFFERENT PERSPECTIVE</span><p>Room for<br/><em>possibility.</em></p><small>X 028.6139&nbsp; Y 077.2090</small></div>
         <div className="public-auth-art-foot"><span>GROUNDWORK / POINT-SCAN STUDY</span><span>ARCHITECTURE + INTERIORS</span></div>
       </aside>
-      <div id="auth-form" tabIndex={-1} className={`public-auth-content public-auth-content-${stage}`}><div className="public-auth-progress"><span className="public-status-dot"/><span>{stage === "login" ? "WELCOME TO YOUR WORKSPACE" : stage === "signup" ? "YOUR STUDIO STARTS HERE" : "ONE MORE STEP"}</span></div>{children}<p className="public-auth-footnote"><a href="/privacy.html">Privacy & local data</a> · <a href="/use-and-limitations.html">Use & output limits</a></p></div>
+      <div id="auth-form" tabIndex={-1} className={`public-auth-content public-auth-content-${stage}`}><div className="public-auth-progress"><span className="public-status-dot"/><span>{stage === "login" ? "WELCOME TO YOUR WORKSPACE" : stage === "signup" ? "YOUR STUDIO STARTS HERE" : "ONE MORE STEP"}</span></div>
+        {trialEntry && <p className="my-3 text-sm leading-relaxed">
+          Taking part in a scheduled trial? Use your own account and keep codes private. Ask your facilitator for help or stop at any time. Feedback stays on your device. Account and login records are stored separately on the service.
+        </p>}
+        {children}<p className="public-auth-footnote"><a href="/privacy.html">Privacy & local data</a> · <a href="/use-and-limitations.html">Use & output limits</a></p></div>
     </main>
     <footer className="public-auth-footer"><span>© {new Date().getFullYear()} Groundwork. All considered.</span><span>ARCHITECTURE + INTERIORS</span></footer>
   </div>;

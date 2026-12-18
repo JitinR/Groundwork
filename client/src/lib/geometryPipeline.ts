@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { inspectGeometryScene, validVec3, type Bounds3, type GeometryScene, type Vec3 } from "./meshGeometry";
+import { openingReservation, inspectGeometryScene, validVec3, type Bounds3, type GeometryScene, type Vec3 } from "./meshGeometry";
 
 export interface GeometryChunk { id: string; url: string; bounds: Bounds3; geometricErrorM: number; bytes: number; children: string[]; sha256?: string }
 export interface GeometryManifest { version: 1; units: "m"; roots: string[]; chunks: GeometryChunk[] }
@@ -87,7 +87,7 @@ export class GeometryChunkCache {
     for (const mesh of scene.meshes) { Object.freeze(mesh.positions); Object.freeze(mesh.indices); Object.freeze(mesh.material.color); Object.freeze(mesh.material.emission); Object.freeze(mesh.material); Object.freeze(mesh); }
     Object.freeze(scene.meshes); Object.freeze(scene.camera.position); Object.freeze(scene.camera.target); Object.freeze(scene.camera.up); Object.freeze(scene.camera); Object.freeze(scene.warnings); Object.freeze(scene);
     // Ordinary JS numeric arrays have implementation-dependent overhead: conservatively reserve 16 bytes/value plus strings.
-    const decoded = scene.meshes.reduce((sum, m) => sum + 16 * (m.positions.length + m.indices.length) + 2 * (m.id.length + m.sourceId.length) + 2048, 2048 + scene.warnings.reduce((sum, warning) => sum + 2 * warning.length, 0));
+    const decoded = scene.meshes.reduce((sum, m) => sum + openingReservation(m.opening) + 16 * (m.positions.length + m.indices.length) + 2 * (m.id.length + m.sourceId.length) + 2048, 2048 + scene.warnings.reduce((sum, warning) => sum + 2 * warning.length, 0));
     if (decoded > this.budgetBytes) throw new Error("Decoded chunk exceeds the cache budget.");
     cancelled(); if (generation !== this.generation) throw new Error("Geometry cache was cleared while this chunk was loading.");
     // Concurrent loads of the same id must not replace an entry while counting its memory twice.
