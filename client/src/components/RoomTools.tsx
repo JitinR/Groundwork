@@ -100,8 +100,10 @@ function Furnish({design,unit,apply}:Props) {
       <select className={selectStyle} value={choice} onChange={e=>setChoice(e.target.value)}>
         {options.map(c=><option value={c.id} key={c.id}>{c.name} · {c.w} × {c.d} mm</option>)}
       </select></label><Button onClick={add} disabled={!valid}>Add item</Button></div>
-    {current && <p>Tap to move, or enter offsets from the room centre.</p>}
-    <RoomPlan design={valid?draft:{...draft,furniture:items.filter(f=>f!==current)}} unit={unit} selected={selected} onPlace={current?(x,z)=>patch({x,z}):undefined}/>
+    {current && <p><strong aria-live="polite">Selected {items.indexOf(current)+1}. {current.name}</strong>
+      {valid ? " · Select a numbered item. Click open space to move it, or enter offsets below." :
+        " · Finish both offsets before selecting another item."}</p>}
+    <RoomPlan design={valid?draft:{...draft,furniture:items.filter(f=>f!==current)}} unit={unit} selected={selected} onSelect={valid?setSelected:undefined} onPlace={current?(x,z)=>patch({x,z}):undefined}/>
     {current && <>
       <label className="block">Selected furniture<select className={selectStyle} value={selected} disabled={!valid} onChange={e=>setSelected(e.target.value)}>
         {items.map((f,i)=><option key={f.id} value={f.id}>{i+1}. {f.name}</option>)}
@@ -119,7 +121,7 @@ function Furnish({design,unit,apply}:Props) {
       </div>
       {issues.length>0 && <div role="alert">{issues.map(msg=><p key={msg}>{msg}</p>)}</div>}
     </>}
-    <p>Ground floor only. Footprint and door checks are suggestions. Review each placement before sharing.</p>
+    <p>Ground floor only. Escape discards edits. After applying, use Undo to restore the previous layout. Review each placement before sharing.</p>
     {error && <p role="alert">{error}</p>}
     <Button disabled={!valid || items===design.furniture} onClick={()=>{if (!apply(draft,unit)) setError("Could not apply furniture. Your drawing is unchanged.");}}>Apply furniture</Button>
   </div>;

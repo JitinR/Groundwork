@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkCodeEntry, checkPlanWarnings, checkRecoveredGuide } from './trial-regressions.mjs';
+import { checkFurniture, checkCodeEntry, checkPlanWarnings, checkRecoveredGuide } from './trial-regressions.mjs';
 import dotenv from 'dotenv';
 import { requireStudioLogin, signInToStudio } from './studio-login.mjs';
 
@@ -143,6 +143,12 @@ try {
   const laptop = await pageFor({ hasTouch:true, viewport:{width:1440,height:900} });
   await laptop.goto('/design');
   await requireStudioLogin(laptop);
+  await laptop.goto('/trial');
+  await signInToStudio(laptop, baseURL, '/trial', {otp:true});
+  await laptop.locator('.trial-options button').filter({hasText:'Design office'}).click();
+  for (const name of ['Open study','Continue drawing']) await laptop.getByRole('button',{name,exact:true}).click();
+  await checkFurniture(laptop,true);
+  process.stdout.write('PASS select, move and undo with mouse and touch laptop\n');
   await laptop.close();
   const standalone = await pageFor();
   await standalone.addInitScript(() => {

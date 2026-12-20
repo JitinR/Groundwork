@@ -58,8 +58,39 @@ async function exportPlan(page, warning, capture, example) {
   await page.keyboard.press('Escape');
 }
 
+export async function checkFurniture(page, touch = false) {
+  await button(page, 'Furnish').click();
+  const modal = page.getByRole('dialog');
+  const number = n => modal.locator("svg text").filter({hasText:new RegExp("^" + n + "$")}).first();
+  const select = n => touch ? number(n).tap() : number(n).click();
+  const x = page.getByLabel('X · right (mm)', {exact:true});
+  const item = modal.getByRole("combobox", {name:"Selected furniture",exact:true});
+  await select(3);
+  assert.equal(await item.evaluate(el=>el.selectedIndex),2);
+  assert.equal(await x.inputValue(),'2400');
+  await select(1);
+  assert.equal(await x.inputValue(),'-2400');
+  assert.ok(await button(page,'Apply furniture').isDisabled());
+  await select(3);
+  const floor = modal.locator('svg rect[fill="#eeeadd"]');
+  const box = await floor.boundingBox();
+  const position = {x:box.width * .70, y:box.height * .72};
+  if (touch) await floor.tap({position});
+  else await floor.click({position});
+  assert.ok(Math.abs(Number(await x.inputValue()) - 1920) < 50);
+  await select(1);
+  assert.equal(await x.inputValue(),'-2400');
+  await button(page,'Apply furniture').click();
+  await page.locator('button[title^="Undo"]').first().click();
+  await button(page,'Furnish').click();
+  await select(3);
+  assert.equal(await x.inputValue(),'2400');
+  await page.keyboard.press('Escape');
+}
+
 export async function checkPlanWarnings(page, capture) {
   await openStudy(page, 'Design office');
+  await checkFurniture(page);
   await button(page, 'Furnish').click();
   await page.getByLabel('X · right (mm)', {exact:true}).fill('12000');
   await button(page, 'Apply furniture').click();
