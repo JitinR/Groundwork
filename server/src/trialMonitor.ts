@@ -26,7 +26,7 @@ export function advancePulse(previous: Pulse, event: "join" | "visible" | "edit"
 
 export function countMembers(members: Member[], time: number) {
   const joined = new Set<string>(), signedIn = new Set<string>(), fresh = new Set<string>();
-  const visible = new Set<string>(), edited = new Set<string>(), working = new Map<string, number>();
+  const visible = new Set<string>(), edited = new Set<string>(), activeEditors = new Set<string>(), working = new Map<string, number>();
   for (const m of members) {
     joined.add(m.user);
     if (m.edit) edited.add(m.user);
@@ -35,13 +35,15 @@ export function countMembers(members: Member[], time: number) {
     if (m.fresh) fresh.add(m.user);
     if (!m.seen || m.seen < time - 90) continue;
     visible.add(m.user);
-    if (!m.fresh || !m.since || m.edit < time - 120) continue;
+    if (!m.since || m.edit < time - 120) continue;
+    activeEditors.add(m.user);
+    if (!m.fresh) continue;
     working.set(m.user, Math.max(working.get(m.user) ?? 0, Math.max(0, time - m.since)));
   }
   // The 40th longest current streak prevents substituting different accounts over time.
   const sustained = Array.from(working.values()).sort((a,b) => b-a)[target-1] ?? 0;
   return { joined: joined.size, signedIn: signedIn.size, fresh: fresh.size, visible: visible.size,
-    edited: edited.size, working: working.size, sustained, departed: joined.size - signedIn.size };
+    edited: edited.size, activeEditors: activeEditors.size, working: working.size, sustained, departed: joined.size - signedIn.size };
 }
 
 async function active(time: number) {

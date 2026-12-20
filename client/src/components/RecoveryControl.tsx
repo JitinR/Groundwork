@@ -23,6 +23,7 @@ export function RecoveryControl({design,patch,draft,restore,blocked,describeRest
         {design.cad?.authoredRoomShell && !design.community && !design.infra && <p>Room transfer · {info.transfer.toLocaleString()} / {transferLimit.toLocaleString()} bytes</p>}
         {info.problem && <p role="alert">{info.problem} Download a recovery copy before leaving.</p>}
         <p>Recovery files contain the current design only. They are readable by anyone with the file. Store attachments, history and issued files separately.</p>
+        {temporary && <p>Keep in tab is temporary. To open this drawing after a reload or sign-out, download the recovery file now and check that it was saved.</p>}
         <Button onClick={async()=>{try{download("design.groundwork-recovery.json",await recoveryFile(design),"application/json");}
           catch(e){setMessage(String(e));}}}>Download recovery file</Button>
         {restore ? <><label className="block">Open recovery file <input type="file" accept=".json" disabled={blocked} onChange={async e=>{

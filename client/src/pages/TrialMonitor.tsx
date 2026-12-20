@@ -6,7 +6,7 @@ import "./trialMonitor.css";
 
 type Run = {
   group:string; start:number; expires:number; target:number; joined:number; signedIn:number;
-  fresh:number; visible:number; edited:number; working:number; sustained:number; departed:number;
+  fresh:number; visible:number; edited:number; activeEditors:number; working:number; sustained:number; departed:number;
   errors:number; throttles:number; mailFailures:number;
 };
 type Snapshot = { time:number; run:Run|null };
@@ -79,7 +79,7 @@ export default function TrialMonitor() {
     void group;
     const blob = new Blob([JSON.stringify({observedAt:new Date(snapshot.time*1000).toISOString(),
       ...counts,peakInThisTab:peak,longestSecondsInThisTab:longest,visibleWindowSeconds:90,editWindowSeconds:120,
-      scope:"Counts of group accounts. Errors cover the whole trial service. Confirm task outcomes with participants."},null,2)],
+      scope:"activeEditors includes earlier sign-ins. working counts only active editors with new sign-ins. Errors cover the whole trial service. Confirm task outcomes with participants."},null,2)],
       {type:"application/json"});
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download="groundwork-counts-"+snapshot.time+".json"; a.click();
@@ -90,6 +90,7 @@ export default function TrialMonitor() {
     ["Signed in",run.signedIn,"Currently valid sessions"],
     ["New sign-ins",run.fresh,"Signed in after the start"],
     ["Editor visible",run.visible,"Seen in the last 90 seconds"],
+    ["Active editors",run.activeEditors,"Recently visible and editing, including earlier sign-ins"],
     ["Made a change",run.edited,"At least once in this group"],
     ["Left",run.departed,"No valid joined session"],
   ] as const : [];
@@ -117,20 +118,20 @@ export default function TrialMonitor() {
           <button onClick={()=>void copy()}>{copyLabel}</button>
         </div>
         <section className="tm-summary">
-          <div className="tm-primary"><h2>Working now</h2><strong>{run.working}<span> / {run.target}</span></strong>
-            <progress max={run.target} value={Math.min(run.target,run.working)} aria-label="Accounts working now"/>
-            <p>New sign-in, editor visible within 90s and a drawing change reported within 2 minutes.</p>
+          <div className="tm-primary"><h2>Active with new sign-in</h2><strong>{run.working}<span> / {run.target}</span></strong>
+            <progress max={run.target} value={Math.min(run.target,run.working)} aria-label="Active editors signed in after start"/>
+            <p>Of {run.activeEditors} active editors, {run.working} signed in after this group started. Active means visible within 90 seconds with a change in the last 2 minutes.</p>
           </div>
           <div className="tm-counts">{counts.map(([label,value,detail])=><div key={label}>
             <h3>{label}</h3><strong>{value}</strong><p>{detail}</p>
           </div>)}</div>
         </section>
         <section className="tm-light">
-          <div className="tm-row"><h2>40 working together</h2><b>{duration(run.sustained)} / 30m</b></div>
+          <div className="tm-row"><h2>40 active with new sign-ins</h2><b>{duration(run.sustained)} / 30m</b></div>
           <progress max={1800} value={Math.min(1800,run.sustained)} aria-label="Continuous overlap in seconds"/>
-          <p>This tab recorded a peak of {peak} working and a longest overlap of {duration(longest)}. A gap in activity resets the affected participant’s timer.</p>
+          <p>This tab recorded a peak of {peak} active with new sign-ins and a longest overlap of {duration(longest)}. A gap in activity resets the affected participant’s timer.</p>
           <p>{run.sustained>=1800 ? "Activity target reached. Confirm task completion and any problems with the group." :
-            run.fresh < run.signedIn ? "Some sessions predate this group. Before editing, sign out and rejoin using the group link." :
+            run.fresh < run.signedIn ? "Some sessions predate this group. They count as active when editing. To qualify for the target, download any work before signing out and rejoining." :
             "Verify that each person can edit, undo and redo. A count alone cannot confirm correct results."}</p>
         </section>
         <section className="tm-light">

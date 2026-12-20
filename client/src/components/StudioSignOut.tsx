@@ -15,6 +15,6 @@ export function StudioSignOut({ mode, disabled }: { mode: keyof typeof warnings;
   return <>
     <button type="button" className={mode === "picker" ? "trial-signout" : "cad-button"}
       aria-haspopup="dialog" disabled={disabled} onClick={() => setOpen(true)}>Sign out</button>
-    <SignOutDialog open={open} notice={warnings[mode]} onClose={close} onSignedOut={close} />
+    <SignOutDialog practice={mode==="trial"} open={open} notice={warnings[mode]} onClose={close} onSignedOut={close} />
   </>;
 }
