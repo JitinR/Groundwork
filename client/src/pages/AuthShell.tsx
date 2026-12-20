@@ -55,6 +55,7 @@ export function AuthShell({ children, stage = "login" }: { children: ReactNode; 
         <span>groundwork<sup>®</sup></span>
       </Link>
       <div className="auth-header-actions">
+        <button type="button" data-install-groundwork="">Install app</button>
         <button
           className="auth-motion-toggle"
           type="button"

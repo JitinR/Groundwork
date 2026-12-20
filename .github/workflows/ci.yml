@@ -69,6 +69,11 @@ jobs:
             GROUNDWORK_REVIEW_ENGINE="$engine" GROUNDWORK_REVIEW_EVIDENCE="artifacts/session-$engine.json" node scripts/qa-browser-check.mjs > "$RUNNER_TEMP/session-$engine.log"
           done
 
+      - name: Verify desktop installation, mandatory login and mobile handoff
+        env:
+          GROUNDWORK_PLAYWRIGHT_MODULE: ${{ runner.temp }}/measurement/node_modules/playwright/index.mjs
+        run: node scripts/desktop-browser-check.mjs
+
       - name: Verify practice sessions, room editing and feedback consent
         env:
           GROUNDWORK_PLAYWRIGHT_MODULE: ${{ runner.temp }}/measurement/node_modules/playwright/index.mjs

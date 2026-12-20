@@ -8,7 +8,7 @@ const MAX_FILES = 256;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 96 * 1024 * 1024;
 const PUBLIC_FILES = [
-  "logo.svg", "logo.png", "manifest.webmanifest",
+  "logo.svg", "logo.png", "manifest.webmanifest", "desktop-access.js", "desktop-access.css",
   "studio-assets/favicon.svg",
   "studio-assets/fonts/dm-sans-latin-variable.woff2",
   "studio-assets/fonts/instrument-serif-latin-italic.woff2",

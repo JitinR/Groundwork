@@ -1,6 +1,7 @@
 // Run after building both packages. Set GROUNDWORK_PLAYWRIGHT_MODULE to a local Playwright entry.
 // Uses disposable SQLite, synthetic accounts, loopback only and the development mail adapter.
 import assert from 'node:assert/strict';
+import { signInToStudio } from './studio-login.mjs';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
@@ -66,19 +67,14 @@ try {
       try{
         assert.equal((await ctx.request.get("/api/projects")).status(),401);
         await page.goto("/login");
-        const click=name=>page.getByRole("button",{name,exact:true}).first().click();
-        await click("Email code");
-        await page.getByLabel("Email or username",{exact:true}).fill(email);
-        const sent=page.waitForResponse(r=>r.url()===baseURL+"/api/auth/otp/request");
-        await click("Send me a code");
-        const {devOtp}=await (await sent).json();
-        assert.ok(/^\d{6}$/.test(devOtp));
-        await page.getByLabel("6-digit code",{exact:true}).fill(devOtp);
-        const verified=page.waitForResponse(r=>r.url()===baseURL+"/api/auth/otp/verify");
-        await click("Sign in with code");
-        const auth=await (await verified).json();
-        assert.equal(auth.user?.email.toLowerCase(),email.toLowerCase());
-        await page.waitForURL("**/dashboard");
+        const [verified] = await Promise.all([
+          page.waitForResponse(r => r.url() === baseURL + "/api/auth/otp/verify" && r.request().method() === "POST"),
+          signInToStudio(page, baseURL, "/dashboard", {email, otp:true})
+        ]);
+        assert.equal(verified.status(), 200);
+        // After navigation, verify the session with the receiver's real cookie jar.
+        const auth = await api(ctx.request, "GET", "/api/auth/me", 200);
+        assert.equal(auth.user?.email.toLowerCase(), email.toLowerCase());
         const saved=await api(ctx.request,"POST","/api/projects",201,{name:"QA access trial",projectType:"house",designData:JSON.stringify({version:1,room:{widthMm:6000,depthMm:4000,wallHeightMm:2700,wallColor:"#eeeeee",floorColor:"#aaaaaa"},furniture:[],curtains:null})},auth.csrfToken,auth.user.id);
         const path="/api/projects/"+saved.id;
         const load=async()=>{

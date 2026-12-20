@@ -210,7 +210,7 @@ function mountPreview(form) {
   tools.disabled = false;
 }
 
-if (typeof document !== 'undefined') {
+if (typeof document !== 'undefined' && document.documentElement.dataset.groundworkDevice === 'desktop') {
   const form = document.getElementById('sample-form');
   if (form) mountPreview(form);
 }

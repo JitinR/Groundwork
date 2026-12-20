@@ -85,7 +85,7 @@ export default function Trial(){
   const group = /^#group=([0-9a-f]{32})$/.exec(useLocation().hash)?.[1];
   const presence = useTrialPresence(Boolean(session && !open));
   if (!session && user?.trial && group && !presence.joined) return <main className="trial-page">
-    <header><a href="/">groundwork</a><span>Group practice</span><StudioSignOut mode="picker" /></header>
+    <header><a href="/">groundwork</a><span>Group practice</span><button type="button" data-install-groundwork="">Install app</button><StudioSignOut mode="picker" /></header>
     <div className="trial-layout">
       <section><h1>Join the group</h1><p>Your facilitator sees counts of signed-in accounts, visible editors and recent edits. Use a separate account for each participant.</p></section>
       <section className="trial-detail"><h2>What you share</h2>
@@ -102,7 +102,7 @@ export default function Trial(){
     <Guide session={session} open={open} setOpen={setOpen}/>
   </>;
   return <main className="trial-page">
-    <header><a href="/">groundwork</a><span>{presence.joined ? "Group monitoring on" : "Practice session"}</span><StudioSignOut mode="picker" /></header>
+    <header><a href="/">groundwork</a><span>{presence.joined ? "Group monitoring on" : "Practice session"}</span><button type="button" data-install-groundwork="">Install app</button><StudioSignOut mode="picker" /></header>
     <div className="trial-layout">
       <section><h1>Choose a study</h1><p>Explore a sample plan, make a change and review the result. Your practice drawing stays in this tab.</p>
         <div className="trial-options">{briefs.map((b,i)=><button key={b.id} aria-pressed={brief===b} onClick={()=>select(b)}>

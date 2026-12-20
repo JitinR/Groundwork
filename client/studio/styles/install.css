@@ -1,0 +1,25 @@
+[data-install-groundwork] { display: none; }
+html[data-install-available] button[data-install-groundwork] {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  white-space: nowrap; cursor: pointer; color: inherit;
+  background: transparent; border: 1px solid currentColor; border-radius: 6px;
+  padding: 9px 13px; font: 600 13px/1.4 system-ui,sans-serif; min-height: 40px;
+}
+[data-install-groundwork]::before {
+  content: ''; width: 15px; height: 15px; background: currentColor;
+  clip-path: polygon(43% 0,57% 0,57% 52%,76% 33%,86% 43%,50% 79%,14% 43%,24% 33%,43% 52%,43% 0,0 0,0 85%,100% 85%,100% 100%,0 100%,0 0);
+}
+button[data-install-groundwork]:hover { box-shadow: inset 0 0 0 1px; }
+#gw-install-help {
+  position: fixed; inset: 0; margin: auto; max-width: min(440px, 92vw); max-height: 90dvh;
+  box-sizing: border-box; padding: 30px; border: 0; border-radius: 15px;
+  background: #f7f6ef; color: #23372b; font: 15px/1.5 system-ui,sans-serif;
+  box-shadow: 0 20px 100px #15271c33; overflow: auto;
+}
+#gw-install-help::backdrop { background: #11261b99; }
+#gw-install-help h2 { margin: 16px 0 8px; font: 400 32px/1.1 Georgia,serif; letter-spacing: -.04em; }
+#gw-install-help p { margin: 14px 0; color: #394a40; }
+#gw-install-help strong { display: block; color: #1f342a; font-weight: 650; }
+#gw-install-help button { width: 100%; background: #203b30; color: white; border-radius: 6px; padding: 12px; cursor: pointer; }
+@media(max-width: 1200px) { html[data-install-available] .site-header .desktop-nav { display: none; } html[data-install-available] .site-header .menu-toggle { display: block; } }
+@media(max-width: 690px) { html[data-install-available] button[data-install-groundwork] { display: none; } }
