@@ -92,3 +92,25 @@ test("a review on another floor excludes ground floor furniture checks", () => {
   assert.ok(planWarnings(block,first).every(w => !w.includes('sofa')));
   assert.ok(planWarnings(block,first).some(w => /manual review/.test(w)));
 });
+
+test("Concept PDF contains numbered furniture, dimensions and visible review notes",async()=>{
+  const {buildConceptPdf}=await import("../src/lib/sheets");
+  const office=study(briefs[2]),ground=cadLevels(office)[0];
+  const pdf=()=>new TextDecoder().decode(buildConceptPdf(office,ground.id));
+  const clean=pdf();
+  assert.match(clean,/^%PDF/);
+  assert.ok(clean.includes("(FURNITURE SCHEDULE)"));
+  for(const [i,item] of office.furniture.entries()) assert.ok(clean.includes("("+ (i+1)+". "+item.name+")"));
+  assert.equal((clean.match(/\(\d\) Tj ET/g)??[]).length,4);
+  assert.doesNotMatch(clean,/REVIEW ONLY/);
+  office.furniture[0].x=12000;
+  const review=pdf();
+  assert.match(review,/REVIEW ONLY/);
+  assert.match(review,/clear perimeter/);
+  assert.match(review,/X 12000/);
+  const block=study(briefs[3]),upper=cadLevels(block)[2];
+  const upperSheet=new TextDecoder().decode(buildConceptPdf(block,upper.id));
+  assert.match(upperSheet,/Floor elevation 6 m/);
+  assert.match(upperSheet,/REVIEW ONLY/);
+  assert.doesNotMatch(upperSheet,/FURNITURE SCHEDULE/);
+});

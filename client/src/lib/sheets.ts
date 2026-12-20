@@ -6,7 +6,9 @@ import { documentationFor, documentationIssues } from "./documentation";
 import { buildDocumentationSchedule, documentationInventory, scheduleCellText, type ScheduleResult } from "./documentationSchedule";
 import { validateDesign } from "./compliance";
 import { engineeringExchangeProvenance } from "./exchangeProvenance";
-import { cadObjects } from "./cadModel";
+import { cadObjects, cadLevels } from "./cadModel";
+import { clearZones, furnitureBox, planWarnings, studyStair, walls, type Footprint } from "./roomAssessment";
+type DraftOpenings = NonNullable<import("../types").DraftElement["openings"]>;
 import { projectCadDocumentation } from "./cadDocumentationProjection";
 import { formatDimensionMetres, technicalGraphicsSettings } from "./technicalGraphics";
 
@@ -637,3 +639,86 @@ function serializePages(pages: PdfPage[]): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(pdf);
 }
 
+
+// Separate from measured CAD sheets. Project the same wall faces, openings,
+// numbered footprint geometry and warnings as the unscaled client preview.
+export function buildConceptPdf(design:Design,levelId:string): Uint8Array<ArrayBuffer> {
+  const levels=cadLevels(design),level=levels.find(item=>item.id===levelId);
+  if(!level) throw Error("Choose an existing level.");
+  const items=level.elevation===0 ? design.furniture.map(furnitureBox) : [];
+  const visible=walls(design,level.id).filter(w=>w.object.visible!==false);
+  const stair=studyStair(design,level.id);
+  const warnings=planWarnings(design,level);
+  const pages:PdfPage[]=[];
+  const budget={bytes:0};
+  function page() {
+    if(pages.length>=MAX_PAGES) throw Error("Too many pages. Reduce the number of items before exporting.");
+    const p:PdfPage=[];
+    pages.push(p);
+    pageBudgets.set(p,budget);
+    text(p,"GROUNDWORK    /    "+(items.length?"FURNISHED PLAN":"CONCEPT PLAN"),32,568,15,true);
+    text(p,level!.name.slice(0,36)+"   |   Floor elevation "+num(level!.elevation)+" m   |   "+items.length+" items",32,549,10);
+    text(p,warnings.length?"REVIEW ONLY - resolve before sharing":"For discussion only",495,568,11,true);
+    text(p,"Unscaled. Not for construction. Dimensions in mm.",495,549,9);
+    line(p,32,534,760,534);
+    text(p,"Client concept   /   Visible wall faces and openings. Furniture is shown on the ground floor only.",32,25,9);
+    text(p,"Page "+pages.length,705,25,9);
+    return p;
+  }
+  let p=page();
+  let dx=design.room.widthMm/2,dz=design.room.depthMm/2;
+  for(const f of [...visible,...stair,...items]){
+    const a=f.rotationDeg*Math.PI/180,c=Math.abs(Math.cos(a)),s=Math.abs(Math.sin(a));
+    dx=Math.max(dx,Math.abs(f.x)+(f.w*c+f.d*s)/2);
+    dz=Math.max(dz,Math.abs(f.z)+(f.w*s+f.d*c)/2);
+  }
+  const scale=Math.min(221/dx,202/dz);
+  const x=(n:number)=>264+n*scale,y=(n:number)=>310-n*scale;
+  const paint=(b:Footprint,tone:number,openings:DraftOpenings=[])=>{
+    const a=b.rotationDeg*Math.PI/180,c=Math.cos(a).toFixed(7),s=Math.sin(a).toFixed(7);
+    command(p,"q "+c+" "+s+" "+(-Math.sin(a)).toFixed(7)+" "+c+" "+num(x(b.x))+" "+num(y(b.z))+" cm");
+    const w=b.w*scale,h=b.d*scale;
+    fill(p,-w/2,-h/2,w,h,tone);
+    box(p,-w/2,-h/2,w,h,.2);
+    for(const opening of openings){
+      const left=(opening.offsetM-opening.widthM/2)*1000*scale,width=opening.widthM*1000*scale;
+      fill(p,left,-h/2,width,h,1);
+      if(opening.kind==="window") line(p,left,0,left+width,0);
+    }
+    command(p,"Q");
+  };
+  fill(p,x(-design.room.widthMm/2),y(design.room.depthMm/2),design.room.widthMm*scale,design.room.depthMm*scale,.96);
+  for(const b of stair)paint(b,b.landing ? .76 : .95);
+  for(const b of visible)paint(b,.25,b.object.openings);
+  for(const [i,f] of items.entries()){
+    paint(f,.81);
+    text(p,String(i+1),x(f.x)-3,y(f.z)-3,9,true);
+  }
+  text(p,"Solid = wall     Gap = door or void     Thin line = window     Number = furniture",32,66,9);
+  if(stair.length) text(p,"Stair and landing are illustrative slab parts only. Verify the vertical route in section.",32,49,9);
+  let row=509;
+  const write=(s:string,bold=false)=>{
+    // Wrap before writing. Do not truncate review reasons or schedule rows.
+    for(const piece of s.replace(/\s+/g," ").match(/.{1,35}(?:\s|$)|.{1,35}/g)??[]){
+      if(row<53){p=page();row=509;}
+      text(p,piece.trim(),505,row,9,bold);
+      row-=13;
+    }
+  };
+  if(warnings.length){
+    write("REVIEW ONLY",true);
+    for(const msg of warnings) write(msg);
+    row-=10;
+  }
+  if(design.cad?.roomIntent?.trialStudyId==="shop"){
+    for(const z of clearZones(design)) write(z.name+"   "+z.area.toFixed(2)+" m2");
+  }
+  if(items.length)write("FURNITURE SCHEDULE",true);
+  for(const [i,f] of items.entries()){
+    write((i+1)+". "+f.name,true);
+    write(num(f.w)+" x "+num(f.d)+" mm, "+num(f.rotationDeg)+" deg");
+    write("X "+num(f.x)+"   Z "+num(f.z));
+    row-=5;
+  }
+  return serializePages(pages);
+}

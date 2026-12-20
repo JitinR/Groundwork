@@ -3,7 +3,7 @@ import type { Design, FurnitureItem } from "../types";
 import { CATALOG, furnitureMount } from "../lib/catalog";
 import { dimension, factor, type Unit } from "../lib/cadDimensions";
 import { cadLevels, cadObjects } from "../lib/cadModel";
-import { download } from "../lib/download";
+import { download, downloadBlob } from "../lib/download";
 
 import { makeRoom, placementIssues, planWarnings, roomSizes, suggestPosition, walls, type RoomSize } from "../lib/roomAssessment";
 import { RoomPlan } from "./RoomPlan";
@@ -129,6 +129,8 @@ function Furnish({design,unit,apply}:Props) {
 
 function Share({design,unit}:Props) {
   const ref = useRef<SVGSVGElement>(null);
+  const [pdfError,setPdfError]=useState("");
+  const [printing,setPrinting]=useState(false);
   const levels = cadLevels(design);
   const [levelId, setLevelId] = useState(() => (levels.find(l => l.elevation === 0) ?? levels[0]).id);
   const level = levels.find(l => l.id === levelId) ?? levels[0];
@@ -137,6 +139,17 @@ function Share({design,unit}:Props) {
   const review = warnings.length > 0;
   const stem = levels.length > 1 ? "groundwork-plan-" + (levels.indexOf(level) + 1) : "groundwork-concept";
   const filename = stem + (review ? "-review.svg" : ".svg");
+  async function exportLayout(){
+    setPdfError("");
+    setPrinting(true);
+    try {
+      const {buildConceptPdf}=await import("../lib/sheets");
+      const bytes=buildConceptPdf(design,level.id);
+      downloadBlob(stem+(review?"-review":"")+"-layout.pdf",new Blob([bytes],{type:"application/pdf"}));
+    } catch(e) {
+      setPdfError(e instanceof Error ? e.message : "PDF could not be created. Try the SVG instead.");
+    } finally { setPrinting(false); }
+  }
   return <div className="space-y-3">
     {levels.length > 1 && <label>Plan level
       <select className={selectStyle} value={level.id} onChange={e => setLevelId(e.target.value)}>
@@ -146,6 +159,7 @@ function Share({design,unit}:Props) {
       <strong>Review only · resolve these warnings before sharing a clean plan.</strong>
       <ul className="list-disc pl-5">{warnings.map(msg => <li key={msg}>{msg}</li>)}</ul>
     </div>}
+    {design.cad?.roomIntent?.trialStudyId==="levels" && <p>Stair study · Check the two flights and landing in 3D. The top plan looks down to the stair below. In Docs / exports, place a section through the flight. Slabs represent the concept only. Verify support, guards and headroom separately.</p>}
     <RoomPlan design={design} unit={unit} level={level} svgRef={ref} warnings={warnings}/>
     <details><summary className="cursor-pointer">Read the plan as text</summary>
       <p>{level.name}. Dimensions and offsets are in millimetres from the centre. Positive X is right and positive Z is down.</p>
@@ -157,9 +171,14 @@ function Share({design,unit}:Props) {
     </details>
     <p>Download only the plan above. Other levels, systems, analysis and version history are excluded. This concept drawing has no construction scale or approval.</p>
     {review && <p>This download includes the warnings above. Correct the drawing to enable a standard export.</p>}
+    <p>Layout PDF includes the visible plan{furniture.length ? " and a numbered furniture schedule" : ""}. For CAD sheets without furniture, choose Docs / exports.</p>
+    {pdfError && <p role="alert">{pdfError}</p>}
+    <div className="flex flex-wrap gap-2">
     <Button onClick={() => {
       if (ref.current) download(filename, new XMLSerializer().serializeToString(ref.current), "image/svg+xml;charset=utf-8");
     }}>{review ? "Download review SVG" : "Download concept SVG"}</Button>
+    <Button variant="secondary" loading={printing} onClick={exportLayout}>{review ? "Download review layout PDF" : furniture.length ? "Download furnished PDF" : "Download layout PDF"}</Button>
+    </div>
   </div>;
 }
 
