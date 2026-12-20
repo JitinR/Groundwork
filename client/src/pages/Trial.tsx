@@ -3,13 +3,13 @@ import { useAuth } from "../auth";
 import { useTrialPresence } from "../lib/trialPresence";
 import { StudioSignOut } from "../components/StudioSignOut";
 import {useEffect,useState} from "react";
-import {briefs,study,help,tasks,outcomes,trialReport,type Brief,type Outcome} from "../lib/trial";
+import {briefs,study,help,tasks,outcomes,trialReport,recoveredBrief,type Brief,type GuideBrief,type Outcome} from "../lib/trial";
 import {download} from "../lib/download";
 import {Modal,Button} from "../components/ui";
 import LocalStudio from "./LocalStudio";
 import "./trial.css";
 
-type Session={brief:Brief;design:ReturnType<typeof study>;start:number;record:boolean};
+type Session={brief:GuideBrief;design:ReturnType<typeof study>;start:number;record:boolean;switched?:boolean};
 
 function Guide({session,open,setOpen}:{session:Session;open:boolean;setOpen:(value:boolean)=>void}) {
   const [query,search]=useState("");
@@ -52,6 +52,10 @@ function Guide({session,open,setOpen}:{session:Session;open:boolean;setOpen:(val
         {!matches.length && <p role="status">No topic found. Try “wall” or “save”.</p>}
         <p>Need help or want to stop? Tell your facilitator during the appointment. Stop immediately if you see unfamiliar data, a payment request or lost work.</p>
         {discarded && <p role="status">Recording stopped. Feedback cleared from this tab. Delete any downloaded copies separately.</p>}
+        {session.switched && !record && !discarded && <div>
+          <p>Feedback is off for this study. You can keep a new record in this tab only.</p>
+          <Button onClick={() => consent(true)}>Start private feedback</Button>
+        </div>}
         {record && <form autoComplete="off" onChange={()=>mark(false)} onSubmit={e=>{
           e.preventDefault();
           const report=trialReport(session.brief,results,performance.now()-session.start,errors,+rating,reuse,note);
@@ -97,10 +101,28 @@ export default function Trial(){
       </section>
     </div>
   </main>;
-  if(session)return <>
-    <LocalStudio trial={session.design} onTrialEdit={presence.edited} guide={<>{presence.problem && <span role="status">{presence.problem}</span>}<button className="cad-button" aria-haspopup="dialog" onClick={()=>setOpen(true)}>Trial guide</button></>}/>
-    <Guide session={session} open={open} setOpen={setOpen}/>
-  </>;
+  if (session) {
+    const switchesStudy = (next: GuideBrief) => next.id === "custom" || next.id !== session.brief.id;
+    return <>
+      <LocalStudio trial={session.design} onTrialEdit={presence.edited}
+        describeRestore={drawing => {
+          const next = recoveredBrief(drawing);
+          const size = drawing.room.widthMm + " × " + drawing.room.depthMm + " mm";
+          return next.title + " · " + size + (switchesStudy(next)
+            ? ". Opening this drawing switches the guide and clears current task results and feedback. Download anything you need first."
+            : ". Your current guide and task results will stay in this tab.");
+        }}
+        onRestore={drawing => {
+          const next = recoveredBrief(drawing);
+          if (switchesStudy(next)) {
+            start({brief:next,design:drawing,start:performance.now(),record:false,switched:true});
+          }
+        }}
+        guide={<>{presence.problem && <span role="status">{presence.problem}</span>}
+          <button className="cad-button" aria-haspopup="dialog" onClick={()=>setOpen(true)}>Trial guide</button></>}/>
+      <Guide key={session.start} session={session} open={open} setOpen={setOpen}/>
+    </>;
+  }
   return <main className="trial-page">
     <header><a href="/">groundwork</a><span>{presence.joined ? "Group monitoring on" : "Practice session"}</span><button type="button" data-install-groundwork="">Install app</button><StudioSignOut mode="picker" /></header>
     <div className="trial-layout">

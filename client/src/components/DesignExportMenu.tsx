@@ -32,6 +32,7 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
       packageRequest.current = null;
     };
   }, [projectId, user?.id]);
+  const [includeHidden, setIncludeHidden] = useState(false);
   const [dxfLevelId, setDxfLevelId] = useState("");
   const [cadStatus, setCadStatus] = useState<CadExportReadiness>({ status: "loading" });
   const [capabilityAttempt, setCapabilityAttempt] = useState(0);
@@ -46,9 +47,9 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
   const missingCut = open && onChange && cadObjects(design).length
     ? docs.views.find(v => v.visible && v.kind === "section" && !v.section) : undefined;
   const compliance = validateDesign(design);
-  const dxfScope = useMemo(() => open ? dxfExportScope(design) : undefined, [open, design]);
+  const dxfScope = useMemo(() => open ? dxfExportScope(design,{visibleOnly:!includeHidden}) : undefined, [open, design, includeHidden]);
   const dxfLevel = dxfScope && dxfScope.levels.length > 1 ? dxfScope.levels.find(level => level.id === dxfLevelId && level.objectCount) : undefined;
-  const dxfWarnings = useMemo(() => dxfLevel ? dxfExportScope(design, { levelId: dxfLevel.id }).warnings : dxfScope?.warnings, [design, dxfLevel, dxfScope]);
+  const dxfWarnings = useMemo(() => dxfLevel ? dxfExportScope(design, { levelId: dxfLevel.id, visibleOnly:!includeHidden }).warnings : dxfScope?.warnings, [design, dxfLevel, dxfScope, includeHidden]);
   const ifcBuild = useMemo(() => {
     if (!open) return { step: "", error: "" };
     try { return { step: buildIfcStep(design), error: "" }; }
@@ -84,7 +85,7 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
     try {
     if (format === "dxf") {
       const suffix = dxfLevel ? "-" + dxfLevel.layerPrefix.slice(0, -1).toLowerCase().replace(/_/g, "-") : "";
-      download(`${stem}${suffix}.dxf`, buildDxf(design, { levelId: dxfLevel?.id }), "application/dxf");
+      download(`${stem}${suffix}.dxf`, buildDxf(design, { levelId: dxfLevel?.id, visibleOnly:!includeHidden }), "application/dxf");
     } else {
       if (!ifcReport.valid) {
         toast.push({ title: "IFC export blocked", description: "Resolve IFC validation errors before downloading the model.", tone: "error" });
@@ -141,7 +142,7 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
   };
   return (
     <>
-      <Button variant="secondary" size="sm" onClick={() => setOpen(true)} aria-label="Open documentation and export options">Docs / exports</Button>
+      <Button variant="secondary" size="sm" onClick={() => {setIncludeHidden(false);setDxfLevelId("");setOpen(true);}} aria-label="Open documentation and export options">Docs / exports</Button>
       <Modal open={open} onClose={() => { if (!packaging) setOpen(false); }} title="Documentation and exchange exports" wide>
         <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200">
           <p className="font-semibold">Review outputs · each drawing declares its scale · not for construction</p>
@@ -242,6 +243,10 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
         <div className="grid gap-2 sm:grid-cols-2">
           {dxfScope && <section className="rounded-xl border border-slate-700 bg-slate-950/40 p-3 text-xs text-slate-400 sm:col-span-2" aria-label="DXF scope">
             <p className="font-semibold text-slate-200">DXF plan scope</p>
+            {dxfScope.hiddenCount > 0 && <label className="my-2 block text-amber-200">
+              <input type="checkbox" checked={includeHidden} onChange={e=>{setDxfLevelId("");setIncludeHidden(e.target.checked);}}/> Include hidden CAD objects in DXF ({dxfScope.hiddenCount})
+              <span className="block">Off by default. Only authored CAD objects are filtered. Other exports have their own scope.</span>
+            </label>}
             {dxfScope.levels.length > 1 && <>
               <div className="mt-2">
                 <Select label="Levels to export" value={dxfLevel?.id ?? ""} onChange={event => setDxfLevelId(event.target.value)}>
@@ -281,6 +286,7 @@ export function DesignExportMenu({ design, projectName, savedRevision, onChange 
           {importSummary && <p className="text-xs text-slate-400">{importSummary}</p>}
           {pdfPreflight && <section aria-labelledby={pdfPreflightId} className="space-y-2 rounded-xl border border-slate-700 bg-slate-950/40 p-3 text-sm sm:col-span-2">
             <h3 className="font-semibold" id={pdfPreflightId}>Review PDF preflight</h3>
+            <p className="text-amber-200">CAD sheets exclude furniture footprints even when a schedule lists them. For a furnished room plan, open Client preview and choose the layout PDF.</p>
             {pdfPreflight.errors.length > 0 && <ul role="alert" className="list-disc space-y-1 pl-5 text-rose-300">
               {pdfPreflight.errors.map(error => <li key={error}>{error}</li>)}
             </ul>}

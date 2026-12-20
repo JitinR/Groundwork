@@ -9,7 +9,7 @@ export async function requireStudioLogin(page) {
 }
 
 // Use real local signup, email verification and session cookies. Never run on a hosted URL.
-export async function signInToStudio(page, baseURL, target, { email, password, otp = false } = {}) {
+export async function signInToStudio(page, baseURL, target, { email, password, otp = false, enterOtp, checkResume = false } = {}) {
   assert.match(baseURL, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.equal(new URL(page.url()).origin, baseURL);
   await requireStudioLogin(page);
@@ -46,7 +46,20 @@ export async function signInToStudio(page, baseURL, target, { email, password, o
     const field = page.getByLabel('6-digit code', { exact: true });
     await field.waitFor();
     assert.ok(/^\d{6}$/.test(code));
-    await field.fill(code);
+    if (checkResume) {
+      const countdown = page.getByRole("button",{name:/^Resend in /});
+      assert.ok(await countdown.isDisabled());
+      await field.fill("000000");
+      await page.reload();
+      await field.waitFor();
+      assert.equal(await field.inputValue(),"");
+      const id = page.getByLabel("Email or username",{exact:true});
+      assert.equal(await id.inputValue(),"");
+      await id.fill(email);
+      assert.ok(await countdown.isDisabled());
+    }
+    if (enterOtp) await enterOtp(page, field, code);
+    else await field.fill(code);
     await click('Sign in with code');
   } else {
     await page.locator('input[autocomplete="current-password"]').fill(password);

@@ -1091,7 +1091,7 @@ export interface CadWorkspaceState {
   /** The authored CAD walls and slab replace the nominal room envelope in exchanges. */
   authoredRoomShell?: boolean;
   reviewActions?: import("./lib/coordinationReview").ReviewAction[];
-  roomIntent?: {basis:"clear"|"outside";widthMm:number;depthMm:number;thicknessMm:number;wallIds:string[]};
+  roomIntent?: {trialStudyId?:string;basis:"clear"|"outside";widthMm:number;depthMm:number;thicknessMm:number;wallIds:string[]};
   version: 1;
   revision: number;
   levels?: BuildingLevel[];

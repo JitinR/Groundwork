@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Box3, Vector3 } from "three";
-import { cadObjects, executeCadCommand } from "../src/lib/cadModel";
+import { briefs, study } from "../src/lib/trial";
+import { cadLevels, cadObjects, executeCadCommand } from "../src/lib/cadModel";
 import { buildFurniture } from "../src/lib/catalog";
 import { dimension, placeDimensions } from "../src/lib/cadDimensions";
 import { layoutChanges, readDrawing } from "../src/lib/localDrawing";
-import { makeRoom, placementIssues, roomSizes, suggestPosition, walls } from "../src/lib/roomAssessment";
+import { makeRoom, placementIssues, planWarnings, roomSizes, suggestPosition, walls } from "../src/lib/roomAssessment";
 
 const measure = {width:6000,depth:4000,thickness:120,height:2700,inside:true};
 const sofa = { id:"s1", type:"compact-sofa", name:"Compact sofa", color:"#53796e", rotationDeg:0, x:0,z:0,scale:1 };
@@ -67,4 +68,49 @@ test("option summary identifies movement direction and furniture finishes",()=>{
   cadObjects(b).find(w=>w.label==="Interior partition")!.x += .3048;
   b.furniture[0].finish="satin";
   assert.deepEqual(layoutChanges(a,b),["Interior partition moved 304.8 mm right","Compact sofa finish changed from matte to satin"]);
+});
+
+test("client plan checks include placement, broken boundary and hidden wall warnings", () => {
+  const office = study(briefs[2]), ground = cadLevels(office)[0];
+  assert.deepEqual(planWarnings(office, ground), []);
+  office.furniture[0].x = 12000;
+  assert.ok(planWarnings(office, ground).some(w => /1\. Desk .*inside the original room boundary/.test(w)));
+  office.furniture[0].x = -2400;
+  const west = walls(office).find(w => w.object.label === "West perimeter wall")!.object;
+  const short = executeCadCommand(office, {type:"modify", id:west.id, patch:{w:4}});
+  assert.ok(planWarnings(short, ground).some(w => w.includes("do not form the recorded rectangle")));
+  const hidden = executeCadCommand(office, {type:"modify", id:west.id, patch:{visible:false}});
+  assert.ok(planWarnings(hidden,ground).some(w => /Hidden walls omitted/.test(w)));
+  assert.deepEqual(planWarnings(office,ground), []);
+});
+
+test("a review on another floor excludes ground floor furniture checks", () => {
+  const block = study(briefs[3]);
+  block.furniture.push({...sofa, x:20000});
+  const [ground, first] = cadLevels(block);
+  assert.ok(planWarnings(block,ground).some(w => /Compact sofa/.test(w)));
+  assert.ok(planWarnings(block,first).every(w => !w.includes('sofa')));
+  assert.ok(planWarnings(block,first).some(w => /manual review/.test(w)));
+});
+
+test("Concept PDF contains numbered furniture, dimensions and visible review notes",async()=>{
+  const {buildConceptPdf}=await import("../src/lib/sheets");
+  const office=study(briefs[2]),ground=cadLevels(office)[0];
+  const pdf=()=>new TextDecoder().decode(buildConceptPdf(office,ground.id));
+  const clean=pdf();
+  assert.match(clean,/^%PDF/);
+  assert.ok(clean.includes("(FURNITURE SCHEDULE)"));
+  for(const [i,item] of office.furniture.entries()) assert.ok(clean.includes("("+ (i+1)+". "+item.name+")"));
+  assert.equal((clean.match(/\(\d\) Tj ET/g)??[]).length,4);
+  assert.doesNotMatch(clean,/REVIEW ONLY/);
+  office.furniture[0].x=12000;
+  const review=pdf();
+  assert.match(review,/REVIEW ONLY/);
+  assert.match(review,/clear perimeter/);
+  assert.match(review,/X 12000/);
+  const block=study(briefs[3]),upper=cadLevels(block)[2];
+  const upperSheet=new TextDecoder().decode(buildConceptPdf(block,upper.id));
+  assert.match(upperSheet,/Floor elevation 6 m/);
+  assert.match(upperSheet,/REVIEW ONLY/);
+  assert.doesNotMatch(upperSheet,/FURNITURE SCHEDULE/);
 });

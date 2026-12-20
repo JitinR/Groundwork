@@ -98,6 +98,12 @@ test("trial evidence requires 40 distinct, fresh, authenticated, continuously ed
     ...advancePulse(empty,"edit",start), valid:true, fresh:true, user:String(index)
   }));
   assert.equal(countMembers([...members, ...members],start).working,40);
+  const mixed = members.map((member,i)=>({...member,fresh:i%2===0}));
+  const snapshot = countMembers([...mixed,...mixed], start);
+  assert.equal(snapshot.activeEditors,40);
+  assert.equal(snapshot.working,20);
+  assert.equal(snapshot.sustained,0);
+  assert.equal(countMembers(members,start+91).activeEditors,0);
   assert.equal(countMembers(members,start+91).working,0);
   assert.equal(countMembers(members.map(m=>({...m,fresh:false})),start).working,0);
   assert.equal(countMembers(members.map(m=>({...m,valid:false})),start).signedIn,0);

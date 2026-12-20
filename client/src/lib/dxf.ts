@@ -12,6 +12,7 @@ const BASE_LAYERS = ["0", "WALLS", "COLUMNS", "BEAMS", "SLABS", "ROOFS", "OPENIN
 const DEFAULT_ROOM = defaultDesign().room;
 
 interface DxfExportOptions {
+  visibleOnly?: boolean;
   levelId?: string;
 }
 
@@ -24,6 +25,7 @@ interface DxfLevel {
 }
 
 interface DxfExportScope {
+  hiddenCount: number;
   levels: DxfLevel[];
   unassignedCount: number;
   warnings: string[];
@@ -68,7 +70,7 @@ function dxfText(value: string): string {
   return encoded;
 }
 
-function planDxf(design: Design, { levelId }: DxfExportOptions = {}) {
+function planDxf(design: Design, { levelId, visibleOnly }: DxfExportOptions = {}) {
   const levels = cadLevels(design);
   const grouped = levels.length > 1;
   const levelById = new Map<string, DxfLevel>();
@@ -85,7 +87,8 @@ function planDxf(design: Design, { levelId }: DxfExportOptions = {}) {
   const selected = levelId === undefined ? undefined : levelById.get(levelId);
   if (levelId !== undefined && !selected) throw new Error("Choose an existing level before exporting DXF.");
 
-  const drafts = cadObjects(design).map(draft => ({ draft, level: levelById.get(draft.family?.levelId ?? "") }));
+  const objects = cadObjects(design);
+  const drafts = objects.filter(item => !visibleOnly || item.visible !== false).map(draft => ({ draft, level: levelById.get(draft.family?.levelId ?? "") }));
   const allMep = [...(design.mep?.elements ?? []), ...(design.community?.mep?.elements ?? []), ...(design.infra?.mep?.elements ?? [])];
   const mep = allMep.filter(item => item.route.length > 0).map(item => ({ item, level: levelById.get(item.levelId ?? item.family?.levelId ?? "") }));
   let unassignedCount = 0;
@@ -109,7 +112,7 @@ function planDxf(design: Design, { levelId }: DxfExportOptions = {}) {
   }
   const roomDesign = !design.community && !design.infra;
   const isDefaultRoom = design.room.widthMm === DEFAULT_ROOM.widthMm && design.room.depthMm === DEFAULT_ROOM.depthMm;
-  const roomEnvelope = roomDesign && !selected && !design.cad?.authoredRoomShell && (!drafts.length || !isDefaultRoom);
+  const roomEnvelope = roomDesign && !selected && !design.cad?.authoredRoomShell && (!objects.length || !isDefaultRoom);
   if (roomDesign && !selected && !roomEnvelope) {
     warnings.push(design.cad?.authoredRoomShell ? "The authored CAD objects replace the nominal room envelope." : "The default legacy room outline and its dimensions are omitted. Legacy furniture and curtains remain on their own layers.");
   } else if (roomEnvelope && drafts.length) {
@@ -119,7 +122,9 @@ function planDxf(design: Design, { levelId }: DxfExportOptions = {}) {
   const includedMep = mep.filter(inScope);
   if (includedMep.length) warnings.push("MEP routes use approximate centre lines. Single-point devices use labels.");
   if (!selected && allMep.length !== mep.length) warnings.push("MEP items without a position are omitted.");
-  const scope: DxfExportScope = { levels: [...levelById.values()], unassignedCount, warnings };
+  const hiddenCount = objects.filter(item=>item.visible === false && (!selected || item.family?.levelId === selected.id)).length;
+  if (hiddenCount) warnings.unshift("Hidden CAD objects " + (visibleOnly ? "omitted" : "included") + " (" + hiddenCount + "). Check the export scope before sharing.");
+  const scope: DxfExportScope = { hiddenCount, levels: [...levelById.values()], unassignedCount, warnings };
   return { scope, levels, selected, grouped, roomEnvelope, roomDesign, drafts: drafts.filter(inScope), mep: includedMep, parking };
 }
 

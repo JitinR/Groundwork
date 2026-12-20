@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { checkFurniture, checkCodeEntry, checkPlanWarnings, checkRecoveredGuide } from './trial-regressions.mjs';
 import dotenv from 'dotenv';
 import { requireStudioLogin, signInToStudio } from './studio-login.mjs';
 
@@ -38,7 +39,11 @@ async function pageFor(options = {}) {
   return page;
 }
 async function capture(page, name) {
-  if (screenshots) await page.screenshot({ path: join(screenshots, name + '.png'), animations: 'disabled', scale: 'css' });
+  if (!screenshots) return;
+  // Keep transient development codes and account details outside dialog evidence.
+  const modal = page.getByRole('dialog');
+  const surface = await modal.count() === 1 ? modal : page;
+  await surface.screenshot({ path: join(screenshots, name + '.png'), animations: 'disabled', scale: 'css' });
 }
 const invite = '/trial#group=' + 'c'.repeat(32);
 try {
@@ -125,9 +130,12 @@ try {
   await p.keyboard.press('Escape');
   await p.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
   assert.equal(await install.isVisible(), false);
-  await signInToStudio(p, baseURL, '/trial', {otp:true});
-  await p.getByRole('button',{name:'Open study'}).click();
-  await p.getByRole('button',{name:'Continue drawing'}).click();
+  await signInToStudio(p, baseURL, '/trial', {otp:true, enterOtp:checkCodeEntry, checkResume:true});
+  process.stdout.write('PASS formatted OTP, invalid input prevention and sign-in\n');
+  await checkPlanWarnings(p, capture);
+  process.stdout.write('PASS review SVG with specific warnings and clean SVG after correction\n');
+  await checkRecoveredGuide(p, capture);
+  process.stdout.write('PASS recovered study, named versions, feedback reset and attribution\n');
   await p.locator('.cad-workspace').waitFor();
   await p.setViewportSize({width:390, height:700});
   await p.locator('.cad-workspace').waitFor();
@@ -135,6 +143,12 @@ try {
   const laptop = await pageFor({ hasTouch:true, viewport:{width:1440,height:900} });
   await laptop.goto('/design');
   await requireStudioLogin(laptop);
+  await laptop.goto('/trial');
+  await signInToStudio(laptop, baseURL, '/trial', {otp:true});
+  await laptop.locator('.trial-options button').filter({hasText:'Design office'}).click();
+  for (const name of ['Open study','Continue drawing']) await laptop.getByRole('button',{name,exact:true}).click();
+  await checkFurniture(laptop,true);
+  process.stdout.write('PASS select, move and undo with mouse and touch laptop\n');
   await laptop.close();
   const standalone = await pageFor();
   await standalone.addInitScript(() => {

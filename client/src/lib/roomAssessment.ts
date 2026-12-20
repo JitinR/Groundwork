@@ -178,3 +178,80 @@ export function suggestPosition(design:Design, item:FurnitureItem) {
   }
   return item;
 }
+
+/** Checks used for both the visible preview and its standalone SVG. */
+export function planWarnings(design: Design, level: {id:string; elevation:number}) {
+  const report = assessRoom(design);
+  const notes = new Set<string>();
+  if (!report.supported) notes.add(report.reason);
+  for (const issue of report.issues) {
+    if (issue !== "Hidden walls are included.") notes.add(issue);
+  }
+  const hidden = walls(design, level.id).filter(w => w.object.visible === false).length;
+  if (hidden) notes.add("Hidden walls omitted from this plan: " + hidden + ". Room checks include hidden walls.");
+  if (level.elevation === 0) {
+    design.furniture.forEach((item, i) => {
+      for (const issue of placementIssues(design, item)) {
+        notes.add((i + 1) + ". " + item.name + " · " + issue);
+      }
+    });
+  }
+  return [...notes];
+}
+
+// Use only partitions that fully split an existing rectangle. Stop rather than
+// extrapolating through a gap, a rotated partition or an unsupported outline.
+export function clearZones(d:Design, report = assessRoom(d)) {
+  const intent = d.cad?.roomIntent;
+  if (!intent || !report.supported) return [];
+  const all = walls(d);
+  if (all.some(w=>w.object.visible === false)) return [];
+  const [north,south,east,west] = intent.wallIds.map(id=>all.find(w=>w.object.id===id)!);
+  const zones = [{x0:west.x+west.d/2,x1:east.x-east.d/2,z0:north.z+north.d/2,z1:south.z-south.d/2}];
+  const cuts = all.filter(w=>!intent.wallIds.includes(w.object.id));
+  const same = (a:number,b:number)=>Math.abs(a-b) < .01;
+  while(cuts.length) {
+    let split = false;
+    for (const [i,wall] of cuts.entries()) {
+      const vertical = wall.rotationDeg===90;
+      if (!vertical && wall.rotationDeg!==0) return [];
+      const axis = vertical ? wall.x : wall.z;
+      const middle = vertical ? wall.z : wall.x;
+      const lo = axis-wall.d/2, hi = axis+wall.d/2;
+      const index = zones.findIndex(({x0,x1,z0,z1})=>
+        lo > (vertical?x0:z0) && hi < (vertical?x1:z1) &&
+        same(middle-wall.w/2,vertical?z0:x0) && same(middle+wall.w/2,vertical?z1:x1));
+      if(index<0) continue;
+      const r=zones[index];
+      zones.splice(index,1,...(vertical?[{...r,x1:lo},{...r,x0:hi}]:[{...r,z1:lo},{...r,z0:hi}]));
+      cuts.splice(i,1);
+      split=true;
+      break;
+    }
+    if(!split) return [];
+  }
+  let bedroom=0;
+  return zones.map(({x0,x1,z0,z1},index)=>{
+    const hasBed=d.furniture.some(f=>f.type==="bed" && f.x>x0 && f.x<x1 && f.z>z0 && f.z<z1);
+    const name = hasBed ? "Bedroom "+(++bedroom) :
+      intent.trialStudyId==="shop" && zones.length===2 ? (index?"Stockroom":"Sales floor") : "Zone "+(index+1);
+    return {name,width:x1-x0,depth:z1-z0,area:(x1-x0)*(z1-z0)/1e6,x0,x1,z0,z1};
+  });
+}
+
+// Show the actual authored study slabs. On the top storey, look down into the
+// previous flight. Do not draw a connection where a slab was removed.
+export function studyStair(d:Design, levelId?:string) {
+  if (d.cad?.roomIntent?.trialStudyId!=="levels") return [];
+  const levels=cadLevels(d);
+  const i=levels.findIndex(l=>l.id===levelId);
+  const source=levels[i===levels.length-1 ? i-1 : Math.max(i,0)];
+  if (!source) return [];
+  return cadObjects(d).flatMap(obj=>{
+    if(obj.kind!=="slab" || obj.visible===false || obj.family?.levelId!==source.id ||
+      !/ stair (?:[AB]\d+|landing)$/.test(obj.label??"")) return [];
+    const size=resolveDraft(obj,levels);
+    return [{x:obj.x*1000,z:obj.z*1000,w:size.width*1000,d:size.depth*1000,
+      rotationDeg:obj.rotationDeg,landing:obj.label?.endsWith("landing"),name:obj.label}];
+  });
+}

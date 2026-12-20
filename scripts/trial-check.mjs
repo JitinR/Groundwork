@@ -155,7 +155,7 @@ try {
       await btn("Continue drawing").click();
       await btn("Sign out").click();
       await page.route("**/api/auth/logout", route => route.fulfill({status:503,json:{error:"Unavailable"}}));
-      await btn("Keep local data & sign out").click();
+      await btn("Clear practice & sign out").click();
       await page.getByRole("dialog").getByRole("alert").filter({hasText:/Sign-out was not confirmed/}).waitFor();
       assert.equal((await context.request.get('/api/auth/me')).status(),200);
       await page.unroute("**/api/auth/logout");

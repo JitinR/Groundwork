@@ -70,9 +70,9 @@ try {
   await until(state=>state.visible===1 && state.working===0);
   await button(guest,'New room').click();
   await button(guest,'Create room').click();
-  await until(state=>state.working===1 && state.fresh===1);
+  await until(state=>state.working===1 && state.activeEditors===1 && state.fresh===1);
   await host.reload();
-  await host.getByRole('progressbar',{name:'Accounts working now'}).waitFor();
+  await host.getByRole('progressbar',{name:'Active editors signed in after start'}).waitFor();
   assert.equal(await host.locator('.tm-primary progress').getAttribute('value'),'1');
   for (const width of [1366,390]){
     await host.setViewportSize({width,height:900});
@@ -86,7 +86,7 @@ try {
   assert.ok(!('group' in report)&&!JSON.stringify(report).includes('@'));
   assert.ok(events.every(e=>Object.keys(e).sort().join(',')==='event,group'));
   await button(guest,'Sign out').click();
-  await button(guest,'Keep local data & sign out').click();
+  await button(guest,'Clear practice & sign out').click();
   await guest.waitForURL('**/login');
   await until(state=>state.signedIn===0&&state.working===0&&state.departed===1);
   await button(host,'End session').click();

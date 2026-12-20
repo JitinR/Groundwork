@@ -78,9 +78,9 @@ export async function roomStudioFlow(page) {
   await btn("Client preview").click();
   await dialog.getByRole("img",{name:"Ground floor concept plan"}).waitFor();
   await capture("preview");
-  const [file] = await Promise.all([page.waitForEvent("download"),btn("Download concept SVG").click()]);
+  const [file] = await Promise.all([page.waitForEvent("download"),btn("Download review SVG").click()]);
   const svg = await readFile(await file.path(),"utf8");
-  for (const str of ["door · 0.9 m","Compact sofa","1.8 × 0.85 m","90° · satin","6.24 × 4.24","chair"]) assert.ok(svg.toLowerCase().includes(str.toLowerCase()),str);
+  for (const str of ["REVIEW ONLY","Insufficient door approaches","door · 0.9 m","Compact sofa","1.8 × 0.85 m","90° · satin","6.24 × 4.24","chair"]) assert.ok(svg.toLowerCase().includes(str.toLowerCase()),str);
   for (const str of ["Before new room",drawing.furniture[0].id,"<script","localStorage"]) assert.ok(!svg.includes(str));
   assert.ok(await page.evaluate(text=>!new DOMParser().parseFromString(text,"image/svg+xml").querySelector("parsererror"),svg));
   await page.keyboard.press("Escape");

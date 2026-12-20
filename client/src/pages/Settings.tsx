@@ -1,3 +1,5 @@
+import { OneTimeCode } from "../components/OneTimeCode";
+import { completeCode } from "../lib/oneTimeCode";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "../auth";
 import {
@@ -122,6 +124,7 @@ export function Settings() {
   };
 
   const enable = async () => {
+    if (!completeCode(verifyCode) || twoFaBusy) return;
     setTwoFaBusy(true);
     try {
       await twoFactorEnable(verifyCode.trim());
@@ -137,6 +140,7 @@ export function Settings() {
   };
 
   const disable = async () => {
+    if (!completeCode(disableCode) || twoFaBusy) return;
     setTwoFaBusy(true);
     try {
       await twoFactorDisable(disableCode.trim());
@@ -280,16 +284,9 @@ export function Settings() {
                   <code className="mt-1 block font-mono text-xs text-emerald-300 break-all">{setup.secret}</code>
                 </div>
               </div>
-              <Input
-                label="Enter the 6-digit code"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="000000"
-                value={verifyCode}
-                onChange={(e) => setVerifyCode(e.target.value.replace(/[^\d]/g, ""))}
-              />
+              <OneTimeCode label="Enter the 6-digit code" value={verifyCode} onChange={setVerifyCode} />
               <div className="flex gap-2">
-                <Button onClick={() => void enable()} loading={twoFaBusy}>Enable 2FA</Button>
+                <Button onClick={() => void enable()} loading={twoFaBusy} disabled={!completeCode(verifyCode)}>Enable 2FA</Button>
                 <Button variant="ghost" onClick={() => setSetup(null)}>Cancel</Button>
               </div>
             </div>
@@ -297,15 +294,8 @@ export function Settings() {
 
           {user?.totpEnabled && (
             <div className="mt-5 space-y-3">
-              <Input
-                label="Code to disable 2FA"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="000000"
-                value={disableCode}
-                onChange={(e) => setDisableCode(e.target.value.replace(/[^\d]/g, ""))}
-              />
-              <Button variant="danger" onClick={() => void disable()} loading={twoFaBusy} disabled={disableCode.length !== 6}>
+              <OneTimeCode label="Code to disable 2FA" value={disableCode} onChange={setDisableCode} />
+              <Button variant="danger" onClick={() => void disable()} loading={twoFaBusy} disabled={!completeCode(disableCode)}>
                 Disable 2FA
               </Button>
             </div>
