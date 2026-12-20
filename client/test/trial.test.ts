@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {briefs,study,trialReport} from "../src/lib/trial";
+import {briefs,study,trialReport,recoveredBrief} from "../src/lib/trial";
 import {cadLevels,validateDocument} from "../src/lib/cadModel";
 import {transferFile,readTransfer} from "../src/lib/drawingTransfer";
 import {readRecovery,recoveryFile} from "../src/lib/projectCapacity";
@@ -28,4 +28,29 @@ test("Trial reports retain failures and exclude drawing and account data",()=>{
   assert.equal(report.note.length,800);
   assert.equal(report.tasks[2].result,"Abandoned");
   assert.deepEqual(Object.keys(report).sort(),["brief","errors","format","note","rating","reuse","seconds","tasks"]);
+});
+
+test("verified recovery copies keep their own study across all 25 source and destination pairs", async () => {
+  for (const source of briefs) {
+    const design = study(source);
+    if (source.id === 'office') design.furniture[0].x = -1800;
+    const file = new Blob([await recoveryFile(design)]);
+    const copy = await readRecovery(file);
+    assert.equal(recoveredBrief(copy),source);
+    for (const selected of briefs) {
+      const from = recoveredBrief(study(selected));
+      const to = recoveredBrief(copy);
+      assert.equal(to.id !== from.id, source.id !== selected.id);
+      assert.equal(trialReport(to, ["Blocked","Blocked","Blocked"], 1000, 0, 5, "No", "").brief, source.id);
+    }
+  }
+});
+
+test("unlabelled and unknown files get a neutral guide, never the previous study", async () => {
+  const design = study(briefs[2]);
+  for (const id of [undefined, "unrecognised"]) {
+    design.cad!.roomIntent!.trialStudyId = id;
+    const recovered = await readRecovery(new Blob([await recoveryFile(design)]));
+    assert.equal(recoveredBrief(recovered).id,"custom");
+  }
 });

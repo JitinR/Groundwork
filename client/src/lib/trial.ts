@@ -12,8 +12,23 @@ export const briefs = [
 ] as const;
 export type Brief = typeof briefs[number];
 
+const custom = {
+  id:"custom", title:"Custom practice",
+  goal:"Inspect the restored drawing, make a change and review the result."
+} as const;
+export type GuideBrief = Brief | typeof custom;
+
+// A verified file can be from any studio. Never infer a study from dimensions
+// alone or show arbitrary instructions from a recovery file.
+export function recoveredBrief(design: Design): GuideBrief {
+  const studyId = design.cad?.roomIntent?.trialStudyId;
+  return briefs.find(b => b.id === studyId) ?? custom;
+}
+
 export function study(b:Brief):Design {
   const d=makeRoom({width:b.width,depth:b.depth,height:2850,thickness:120,inside:false},b.split,true);
+  // Carried in the checksummed design and in-memory versions, without feedback.
+  d.cad!.roomIntent!.trialStudyId = b.id;
   const add=(type:string,x:number,z:number)=>{
     const entry=catalogEntry(type);
     if (!entry) throw Error("Unknown product");
@@ -60,7 +75,7 @@ export const help=[
   ["Work without a mouse","Use Tab and Shift+Tab, Enter to activate and Escape to close a dialog. Select an object in the explorer and enter numeric dimensions or position."],
   ["Resolve a blocked task","Pause the task. During a scheduled session, tell the facilitator what happened without showing private information. Do not send files, passwords or codes."],
 ];
-export function trialReport(brief:Brief, results:Outcome[], elapsedMs:number, errors:number, rating:number, reuse:string, note:string) {
+export function trialReport(brief:GuideBrief, results:Outcome[], elapsedMs:number, errors:number, rating:number, reuse:string, note:string) {
   if (results.length!==tasks.length || !results.every(x=>outcomes.includes(x))) throw Error("Invalid task record");
   if(!Number.isInteger(rating)||rating<1||rating>10)throw Error("Choose a rating from 1 to 10.");
   return {format:"groundwork-trial-1",brief:brief.id,seconds:Math.max(0,Math.round(elapsedMs/1000)),

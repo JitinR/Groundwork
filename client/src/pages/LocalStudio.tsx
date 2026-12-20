@@ -14,7 +14,10 @@ import "../components/workspace.css";
 import { clearGuestDrawing, privacyRequest, temporaryStore } from "../lib/guestPrivacy";
 import { download as downloadRequest } from "../lib/download";
 
-export default function LocalStudio({trial, guide, onTrialEdit}: {trial?:Design; onTrialEdit?:()=>void; guide?:React.ReactNode}) {
+export default function LocalStudio({trial, guide, onTrialEdit, onRestore, describeRestore}: {
+  trial?:Design; onTrialEdit?:()=>void; guide?:React.ReactNode;
+  onRestore?:(drawing:Design)=>void; describeRestore?:(drawing:Design)=>string;
+}) {
   const [temporary]=useState(()=>trial || new URLSearchParams(location.search).get("device")==="shared" ? temporaryStore() : null);
   const browserStore=()=>temporary ?? window.localStorage;
   const [initial] = useState(() => openDrawing(browserStore));
@@ -164,6 +167,7 @@ export default function LocalStudio({trial, guide, onTrialEdit}: {trial?:Design;
     if (busy.current || changed) return;
     if (dirty && !capture("Before restore")) return;
     edit(next);
+    onRestore?.(next);
     setGeneration(n => n + 1);
     setOpen(false);
     toast.push({ title: "Version opened as a draft", description: temporary ? "Download before leaving this tab." : "Save locally to replace the working drawing.", tone: "info" });
@@ -188,7 +192,9 @@ export default function LocalStudio({trial, guide, onTrialEdit}: {trial?:Design;
         {guide}
         <StudioSignOut mode={trial ? "trial" : temporary ? "temporary" : "local"} disabled={saving || packaging} />
         <button className="cad-button" aria-haspopup="dialog" onClick={() => { refresh(); setOpen(true); }}>Versions</button>
-        <RoomCheck design={design}/><RecoveryControl design={design} blocked={dirty || saving || changed} restore={copy=>{edit(copy);setGeneration(n=>n+1);}}/>
+        <RoomCheck design={design}/>
+        <RecoveryControl design={design} blocked={dirty || saving || changed} restore={restore}
+          describeRestore={describeRestore} temporary={!!temporary}/>
         <a className="cad-button" href="/">Home</a>
         {!trial && <a className="cad-button" href="/dashboard">My projects</a>}
       </>}
@@ -237,6 +243,7 @@ export default function LocalStudio({trial, guide, onTrialEdit}: {trial?:Design;
           const diff = compareDrawing(item.design, design);
           return <div className="space-y-2 border-t pt-3" key={item.key}>
             <strong className="break-words">{item.name}</strong>
+            {describeRestore && <p>{describeRestore(item.design)}</p>}
             <p>{new Date(item.createdAt).toLocaleString()} · {cadObjects(item.design).length} objects</p>
             <p>Since this version · {diff.added} added · {diff.changed} edited · {diff.removed} removed</p>
             <button className="underline py-2" aria-expanded={comparing===item.key} onClick={()=>setComparing(comparing===item.key?"":item.key)}>Compare plans</button>
