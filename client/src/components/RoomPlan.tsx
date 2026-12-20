@@ -14,9 +14,23 @@ export function planExtent(design: Design, level?: BuildingLevel) {
   return Math.max(x/300,z/175,1);
 }
 
-type Props = { level?:BuildingLevel; design:Design; unit:Unit; extent?:number; svgRef?:Ref<SVGSVGElement>;
+// Keep the warning text in the drawing, including in viewers that ignore metadata.
+function warningLines(message: string) {
+  const lines: string[] = [];
+  let rest = message.replace(/\s+/g, " ").trim();
+  while (rest.length > 68) {
+    const space = rest.lastIndexOf(" ", 68);
+    const end = space > 0 ? space : 68;
+    lines.push(rest.slice(0,end));
+    rest = rest.slice(end).trimStart();
+  }
+  if (rest) lines.push(rest);
+  return lines;
+}
+
+type Props = { warnings?:string[]; level?:BuildingLevel; design:Design; unit:Unit; extent?:number; svgRef?:Ref<SVGSVGElement>;
   onPlace?:(x:number,z:number)=>void; selected?:string };
-export function RoomPlan({ design, unit, level, extent = planExtent(design,level), svgRef, onPlace, selected }:Props) {
+export function RoomPlan({ design, unit, level, extent = planExtent(design,level), svgRef, onPlace, selected, warnings = [] }:Props) {
   const {widthMm,depthMm} = design.room;
   const size = (v:number) => dimension(v/1000,unit);
   const transform = (b:Footprint) => "translate("+b.x+" "+b.z+") rotate("+(-b.rotationDeg)+")";
@@ -24,8 +38,11 @@ export function RoomPlan({ design, unit, level, extent = planExtent(design,level
   const items = level?.elevation ? [] : design.furniture.map(furnitureBox);
   const heading = level && (level.name !== "Ground" || level.elevation !== 0) ? level.name : "Ground floor";
   const legend = items.map((item,i)=> (i+1)+". "+item.name+" · "+size(item.w)+" × "+size(item.d)+" "+unit+" · "+item.rotationDeg+"° · "+(item.finish ?? "satin"));
-  return <svg ref={svgRef} xmlns="http://www.w3.org/2000/svg" viewBox={"0 0 640 "+(468+legend.length*22)}
-    width="640" height={468+legend.length*22} role="img" aria-label={heading+" concept plan"}
+  const notes = warnings.flatMap(warningLines);
+  const noteTop = 468 + legend.length * 22;
+  const height = noteTop + (notes.length ? 54 + notes.length * 20 : 0);
+  return <svg ref={svgRef} xmlns="http://www.w3.org/2000/svg" viewBox={"0 0 640 "+height}
+    width="640" height={height} role="img" aria-label={heading+" concept plan"}
     style={{width:"100%",height:"auto",display:"block",cursor:onPlace?"crosshair":"default"}} fontFamily="sans-serif"
     onClick={onPlace ? e=>{
       const matrix = e.currentTarget.getScreenCTM();
@@ -54,8 +71,13 @@ export function RoomPlan({ design, unit, level, extent = planExtent(design,level
       </g>)}
     </g>
     <text x="20" y="424" fontSize="14" fill="#33443c">Orange · door     Blue · window     White · void     Numbers · furniture footprints</text>
-    <text x="20" y="447" fontSize="13" fill="#58605a">Visible walls · {level ? dimension(level.elevation,unit)+" "+unit : "Ground"} · Original footprint shaded · For discussion only · Unscaled</text>
+    <text x="20" y="447" fontSize="13" fill="#58605a">Floor elevation · {level ? dimension(level.elevation,unit)+" "+unit : "Ground"} · Original footprint shaded · For discussion only · Unscaled</text>
     {legend.map((line,i)=><text key={i} x="20" y={471+22*i} fontSize="15" fill="#253631">{line}</text>)}
+    {notes.length > 0 && <g transform={"translate(0 "+noteTop+")"}>
+      <rect width="640" height={height-noteTop} fill="#fff1d6"/>
+      <text x="20" y="24" fill="#852a12" fontSize="15" fontWeight="bold">REVIEW ONLY · Resolve before sharing · Not for construction</text>
+      {notes.map((line,i) => <text key={i} x="20" y={46+20*i} fontFamily="monospace" fontSize="13" fill="#612913">{line}</text>)}
+    </g>}
   </svg>;
 }
 

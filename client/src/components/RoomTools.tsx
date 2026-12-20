@@ -5,7 +5,7 @@ import { dimension, factor, type Unit } from "../lib/cadDimensions";
 import { cadLevels, cadObjects } from "../lib/cadModel";
 import { download } from "../lib/download";
 
-import { makeRoom, placementIssues, roomSizes, suggestPosition, walls, type RoomSize } from "../lib/roomAssessment";
+import { makeRoom, placementIssues, planWarnings, roomSizes, suggestPosition, walls, type RoomSize } from "../lib/roomAssessment";
 import { RoomPlan } from "./RoomPlan";
 import { Button, Input, Modal } from "./ui";
 
@@ -131,13 +131,20 @@ function Share({design,unit}:Props) {
   const [levelId, setLevelId] = useState(() => (levels.find(l => l.elevation === 0) ?? levels[0]).id);
   const level = levels.find(l => l.id === levelId) ?? levels[0];
   const furniture = level.elevation === 0 ? design.furniture : [];
-  const warnings = furniture.flatMap(f=>placementIssues(design,f).map(msg=>f.name+" · "+msg));
+  const warnings = planWarnings(design,level);
+  const review = warnings.length > 0;
+  const stem = levels.length > 1 ? "groundwork-plan-" + (levels.indexOf(level) + 1) : "groundwork-concept";
+  const filename = stem + (review ? "-review.svg" : ".svg");
   return <div className="space-y-3">
     {levels.length > 1 && <label>Plan level
       <select className={selectStyle} value={level.id} onChange={e => setLevelId(e.target.value)}>
         {levels.map(l => <option key={l.id} value={l.id}>{l.name} · {dimension(l.elevation,unit)} {unit}</option>)}
       </select></label>}
-    <RoomPlan design={design} unit={unit} level={level} svgRef={ref}/>
+    {review && <div role="alert" className="rounded-lg border border-amber-600 p-3">
+      <strong>Review only · resolve these warnings before sharing a clean plan.</strong>
+      <ul className="list-disc pl-5">{warnings.map(msg => <li key={msg}>{msg}</li>)}</ul>
+    </div>}
+    <RoomPlan design={design} unit={unit} level={level} svgRef={ref} warnings={warnings}/>
     <details><summary className="cursor-pointer">Read the plan as text</summary>
       <p>{level.name}. Dimensions and offsets are in millimetres from the centre. Positive X is right and positive Z is down.</p>
       <ul>{walls(design,level.id).filter(w=>w.object.visible!==false).map(w=><li key={w.object.id}>
@@ -146,9 +153,11 @@ function Share({design,unit}:Props) {
       </li>)}
       {furniture.map(item=><li key={item.id}>{item.name} at X {item.x}, Z {item.z}, {item.rotationDeg}°</li>)}</ul>
     </details>
-    {warnings.length>0 && <div role="alert">{warnings.map((msg,i)=><p key={i}>{msg}</p>)}</div>}
     <p>Download only the plan above. Other levels, systems, analysis and version history are excluded. This concept drawing has no construction scale or approval.</p>
-    <Button onClick={()=>{if (ref.current) download(levels.length > 1 ? "groundwork-plan-"+(levels.indexOf(level)+1)+".svg" : "groundwork-concept.svg",new XMLSerializer().serializeToString(ref.current),"image/svg+xml;charset=utf-8");}}>Download concept SVG</Button>
+    {review && <p>This download includes the warnings above. Correct the drawing to enable a standard export.</p>}
+    <Button onClick={() => {
+      if (ref.current) download(filename, new XMLSerializer().serializeToString(ref.current), "image/svg+xml;charset=utf-8");
+    }}>{review ? "Download review SVG" : "Download concept SVG"}</Button>
   </div>;
 }
 

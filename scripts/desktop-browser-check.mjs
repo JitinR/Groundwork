@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkCodeEntry } from './trial-regressions.mjs';
+import { checkCodeEntry, checkPlanWarnings } from './trial-regressions.mjs';
 import dotenv from 'dotenv';
 import { requireStudioLogin, signInToStudio } from './studio-login.mjs';
 
@@ -127,8 +127,7 @@ try {
   await p.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
   assert.equal(await install.isVisible(), false);
   await signInToStudio(p, baseURL, '/trial', {otp:true, enterOtp:checkCodeEntry});
-  await p.getByRole('button',{name:'Open study'}).click();
-  await p.getByRole('button',{name:'Continue drawing'}).click();
+  await checkPlanWarnings(p);
   await p.locator('.cad-workspace').waitFor();
   await p.setViewportSize({width:390, height:700});
   await p.locator('.cad-workspace').waitFor();

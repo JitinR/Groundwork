@@ -178,3 +178,23 @@ export function suggestPosition(design:Design, item:FurnitureItem) {
   }
   return item;
 }
+
+/** Checks used for both the visible preview and its standalone SVG. */
+export function planWarnings(design: Design, level: {id:string; elevation:number}) {
+  const report = assessRoom(design);
+  const notes = new Set<string>();
+  if (!report.supported) notes.add(report.reason);
+  for (const issue of report.issues) {
+    if (issue !== "Hidden walls are included.") notes.add(issue);
+  }
+  const hidden = walls(design, level.id).filter(w => w.object.visible === false).length;
+  if (hidden) notes.add("Hidden walls omitted from this plan: " + hidden + ". Room checks include hidden walls.");
+  if (level.elevation === 0) {
+    design.furniture.forEach((item, i) => {
+      for (const issue of placementIssues(design, item)) {
+        notes.add((i + 1) + ". " + item.name + " · " + issue);
+      }
+    });
+  }
+  return [...notes];
+}
