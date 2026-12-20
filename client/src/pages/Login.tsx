@@ -1,6 +1,6 @@
 import { OneTimeCode } from "../components/OneTimeCode";
 import { completeCode } from "../lib/oneTimeCode";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
 import { login, loginWithOtp, requestOtpLogin } from "../api";
@@ -10,22 +10,47 @@ import { useToast } from "../components/Toast";
 
 type LoginMode = "password" | "otp";
 
+// Persist only the request time in this tab, never the code or account.
+const requestKey = "groundwork.login.requestedAt";
+function recentRequest() {
+  try {
+    const at = Number(sessionStorage.getItem(requestKey));
+    return at > 0 && at <= Date.now() && Date.now()-at < 600_000 ? at : 0;
+  } catch { return 0; }
+}
+function rememberRequest(at:number) {
+  try {
+    if (at) sessionStorage.setItem(requestKey,String(at));
+    else sessionStorage.removeItem(requestKey);
+  } catch { /* Private browsing can block storage. The current form still works. */ }
+}
+
 export function Login() {
   const navigate = useNavigate();
   const { state } = useLocation();
   const { refresh } = useAuth();
   const toast = useToast();
-  const [mode, setMode] = useState<LoginMode>("password");
+  const [requestedAt, setRequestedAt] = useState(recentRequest);
+  const [mode, setMode] = useState<LoginMode>(requestedAt ? "otp" : "password");
+  const [resume, setResume] = useState(Boolean(requestedAt));
+  const [now, setNow] = useState(Date.now);
+  const wait = Math.max(0,Math.ceil((requestedAt + 30_000 - now)/1000));
+  useEffect(() => {
+    if (!wait) return;
+    const timer = window.setInterval(()=>setNow(Date.now()),500);
+    return ()=>window.clearInterval(timer);
+  },[wait > 0]);
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
-  const [otpRequested, setOtpRequested] = useState(false);
+  const otpRequested = requestedAt > 0;
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [sendingCode, setSendingCode] = useState(false);
   const [organizationId, setOrganizationId] = useState("");
 
   const finishLogin = async (needsTwoFactor?: boolean) => {
+    rememberRequest(0);
     if (needsTwoFactor) {
       navigate("/verify-2fa", { replace: true, state });
       return;
@@ -49,6 +74,7 @@ export function Login() {
   };
 
   const sendCode = async () => {
+    if (loading || sendingCode || wait) return;
     if (!identifier.trim()) {
       setError("Enter your email or username first");
       return;
@@ -64,7 +90,11 @@ export function Login() {
         toast.push({ title: "Couldn't send the code", description: message, tone: "error" });
         return;
       }
-      setOtpRequested(true);
+      const stamp = Date.now();
+      setRequestedAt(stamp);
+      setNow(stamp);
+      setResume(false);
+      rememberRequest(stamp);
       setCode("");
       toast.push({
         title: res.devOtp ? "Local development code" : "Code sent",
@@ -85,7 +115,7 @@ export function Login() {
 
   const submitOtp = async (e: FormEvent) => {
     e.preventDefault();
-    if (!completeCode(code) || loading || sendingCode) return;
+    if (!identifier.trim() || !completeCode(code) || loading || sendingCode) return;
     setError("");
     setLoading(true);
     try {
@@ -100,15 +130,17 @@ export function Login() {
   };
 
   const resetOtp = () => {
-    setOtpRequested(false);
+    rememberRequest(0);
+    setRequestedAt(0);
+    setResume(false);
     setCode("");
     setError("");
   };
 
   const switchMode = (next: LoginMode) => {
+    if (next === mode || sendingCode || loading) return;
     setMode(next);
-    setError("");
-    if (next === "otp") resetOtp();
+    resetOtp();
   };
 
   return (
@@ -143,6 +175,7 @@ export function Login() {
                 autoComplete="username"
                 placeholder="you@studio.com or username"
                 value={identifier}
+                readOnly={sendingCode}
                 onChange={(e) => setIdentifier(e.target.value)}
                 required
               />
@@ -177,6 +210,7 @@ export function Login() {
                 autoComplete="username"
                 placeholder="you@studio.com or username"
                 value={identifier}
+                readOnly={sendingCode}
                 onChange={(e) => setIdentifier(e.target.value)}
                 required
               />
@@ -196,27 +230,36 @@ export function Login() {
                 <Input
                   label="Email or username"
                   type="text"
-                  value={identifier}
-                  readOnly
+                  value={resume ? identifier : identifier.replace(/^(.)([^@]*)/, "$1•••")}
+                  readOnly={!resume || sendingCode || loading}
+                  onChange={e=>setIdentifier(e.target.value)}
+                  autoComplete="username"
+                  required
                   className="max-w-xs"
                 />
                 <button
                   type="button"
+                  disabled={sendingCode || loading}
                   onClick={resetOtp}
                   className="mt-6 text-sm font-medium text-slate-400 hover:text-slate-200"
                 >
-                  Change
+                  Change account
                 </button>
               </div>
-              <OneTimeCode autoFocus value={code} onChange={setCode} />
+              <p className="text-sm text-slate-300">
+                {resume && "Re-enter the same email or username. "}
+                Latest request at <time>{new Date(requestedAt).toLocaleTimeString()}</time> (your time).
+                Use only the newest email. Codes expire after 10 minutes.
+              </p>
+              <OneTimeCode autoFocus={!resume} value={code} onChange={setCode} />
               {error && <p role="alert" className="text-sm text-rose-400">{error}</p>}
-              <Button type="submit" loading={loading} disabled={!completeCode(code) || sendingCode} className="w-full" size="lg">
+              <Button type="submit" loading={loading} disabled={!identifier.trim() || !completeCode(code) || sendingCode} className="w-full" size="lg">
                 Sign in with code
               </Button>
               <div className="text-center text-sm text-slate-400">
                 Didn't get it?{" "}
-                <button type="button" onClick={() => void sendCode()} disabled={sendingCode} className="font-semibold text-emerald-400 hover:text-emerald-300 disabled:opacity-50">
-                  Resend code
+                <button type="button" onClick={() => void sendCode()} disabled={sendingCode || loading || wait > 0 || !identifier.trim()} className="font-semibold text-emerald-400 hover:text-emerald-300 disabled:opacity-50">
+                  {wait ? "Resend in "+wait+"s" : sendingCode ? "Sending…" : "Resend code"}
                 </button>
               </div>
             </form>

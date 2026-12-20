@@ -266,7 +266,7 @@ export function Signup() {
               ))}
             </Select>
 
-            <p className="text-sm text-slate-400">Business and billing details can be added in Settings after sign-in. Read <a href="/privacy.html" className="underline">how your account and local project copies are handled</a> and the <a href="/use-and-limitations.html" className="underline">output limitations</a> before creating an account.</p>
+            <p className="text-sm text-slate-400">{state?.returnTo?.startsWith("/trial") ? "No payment details are needed for this practice session. " : "You can complete your profile in Settings after sign-in. "}Read <a href="/privacy.html" className="underline">how your account and local project copies are handled</a> and the <a href="/use-and-limitations.html" className="underline">output limitations</a> before creating an account.</p>
             {error && <p role="alert" className="text-sm text-rose-400">{error}</p>}
             <Button type="submit" loading={loading} className="w-full" size="lg">
               Create account

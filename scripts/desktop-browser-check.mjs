@@ -130,7 +130,7 @@ try {
   await p.keyboard.press('Escape');
   await p.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
   assert.equal(await install.isVisible(), false);
-  await signInToStudio(p, baseURL, '/trial', {otp:true, enterOtp:checkCodeEntry});
+  await signInToStudio(p, baseURL, '/trial', {otp:true, enterOtp:checkCodeEntry, checkResume:true});
   process.stdout.write('PASS formatted OTP, invalid input prevention and sign-in\n');
   await checkPlanWarnings(p, capture);
   process.stdout.write('PASS review SVG with specific warnings and clean SVG after correction\n');
