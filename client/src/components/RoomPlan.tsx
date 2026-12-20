@@ -2,7 +2,7 @@ import { layoutChanges } from "../lib/localDrawing";
 import type { Ref } from "react";
 import type { BuildingLevel, Design } from "../types";
 import { dimension, type Unit } from "../lib/cadDimensions";
-import { furnitureBox, walls, type Footprint } from "../lib/roomAssessment";
+import { clearZones, studyStair, furnitureBox, walls, type Footprint } from "../lib/roomAssessment";
 
 export function planExtent(design: Design, level?: BuildingLevel) {
   let x = design.room.widthMm/2, z = design.room.depthMm/2;
@@ -36,6 +36,8 @@ export function RoomPlan({ design, unit, level, extent = planExtent(design,level
   const transform = (b:Footprint) => "translate("+b.x+" "+b.z+") rotate("+(-b.rotationDeg)+")";
   const list = walls(design, level?.id).filter(w=>w.object.visible!==false);
   const items = level?.elevation ? [] : design.furniture.map(furnitureBox);
+  const stair=studyStair(design,level?.id);
+  const shop=design.cad?.roomIntent?.trialStudyId==="shop" ? clearZones(design) : [];
   const heading = level && (level.name !== "Ground" || level.elevation !== 0) ? level.name : "Ground floor";
   const legend = items.map((item,i)=> (i+1)+". "+item.name+" · "+size(item.w)+" × "+size(item.d)+" "+unit+" · "+item.rotationDeg+"° · "+(item.finish ?? "satin"));
   const notes = warnings.flatMap(warningLines);
@@ -56,6 +58,11 @@ export function RoomPlan({ design, unit, level, extent = planExtent(design,level
     <text x="620" y="27" textAnchor="end" fontSize="14" fill="#33443c">Original outside · {size(widthMm)} × {size(depthMm)} {unit}</text>
     <g transform={"translate(320 220) scale("+(1/extent)+")"}>
       <rect x={-widthMm/2} y={-depthMm/2} width={widthMm} height={depthMm} fill="#eeeadd"/>
+      {stair.map((part,i)=><g key={i} transform={transform(part)}>
+        <rect x={-part.w/2} y={-part.d/2} width={part.w} height={part.d} fill={part.landing?"#c7dcd4":"#f9f8f0"} stroke="#496b63" strokeWidth={extent}/>
+        {part.landing && <text textAnchor="middle" fill="#18382c" fontSize={extent*12}>Stair landing</text>}
+      </g>)}
+      {shop.map(zone=><text key={zone.name} x={(zone.x0+zone.x1)/2} y={zone.z0+extent*17} textAnchor="middle" fill="#264c40" fontSize={extent*13}>{zone.name}</text>)}
       {list.map(w=><g key={w.object.id} data-wall={onPlace ? "" : undefined} transform={transform(w)}>
         <title>{w.object.label || "Wall"} · {size(w.w)} × {size(w.d)} {unit}</title>
         <rect x={-w.w/2} y={-w.d/2} width={w.w} height={w.d} fill="#30413e"/>
