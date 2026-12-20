@@ -95,7 +95,7 @@ try {
   assert.equal(await summary(),null);
   assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM operational_state WHERE key LIKE 'trial.watch.%'").get()).n,0);
   assert.deepEqual(results,[]);
-  process.stdout.write('PASS private dashboard, opt-in, OTP, visible vs edit, mobile, export, sign-out and deletion\n');
+  process.stdout.write('PASS private dashboard, opt-in, OTP, visible vs edit, narrow desktop window, export, sign-out and deletion\n');
 } finally{
   await browser.close();
   await new Promise(done=>server.close(done));

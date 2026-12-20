@@ -244,7 +244,7 @@ on(window, 'scroll', () => {
 }, { passive: true });
 on(window, 'wheel', () => { if (processPinned) stageOverride = null; }, { passive: true });
 on(window, 'resize', () => {
-  if (window.innerWidth > 900) setMenu(false);
+  if (menuToggle && !menuToggle.offsetWidth) setMenu(false);
   heroScene?.resize();
   processScene?.resize();
   invalidate();

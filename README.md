@@ -1,5 +1,9 @@
 # Groundwork Design Studio
 
+Groundwork runs on desktop and laptop browsers. Choose **Install app** on the home, sign-in or trial page to use a separate desktop window where supported. Both modes require a Groundwork account and an internet connection for sign-in. Installation does not save temporary trial drawings. Download a recovery file before leaving.
+
+Phones and tablets show a lightweight link handoff before the editor starts. Use the original group invitation on your computer. The device check is a browser compatibility rule. Authentication and account permissions remain enforced separately.
+
 A deployable, full-stack design studio for interior designers, architects and site engineers:
 
 - **Capture a room** — camera or file upload (PNG/JPEG/WebP/GIF), traced as the canvas backdrop.

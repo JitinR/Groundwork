@@ -1,0 +1,29 @@
+html[data-groundwork-device=mobile] { color-scheme: light; background: #f4f2e9; }
+html[data-groundwork-device=mobile] body { margin: 0; overflow: auto; height: auto; min-width: 0; }
+#computer-required {
+  box-sizing: border-box; width: min(100%, 510px); min-height: 100vh; min-height: 100svh;
+  margin: 0 auto; padding: 26px clamp(20px, 7vw, 36px) 20px;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 22px;
+  color: #21332b; font: 16px/1.5 system-ui, sans-serif; letter-spacing: normal;
+}
+#computer-required .gw-wordmark { display: flex; align-items: center; gap: 6px; font-size: 23px; font-weight: 650; letter-spacing: -1.4px; }
+#computer-required sup { align-self: flex-start; margin: 4px 0 0 -5px; font: 10px system-ui; }
+#computer-required section { display: block; padding: 0; background: none; border: 0; margin: 0; }
+#computer-required .gw-desk { display: block; width: 100%; max-height: 185px; margin: 0 auto 18px; }
+#computer-required h1 { margin: 0; color: inherit; font: 400 clamp(35px, 10vw, 49px)/1.04 Georgia, serif; letter-spacing: -.045em; }
+#computer-required p { margin: 16px 0; color: #43544c; font: inherit; }
+#computer-required button, #computer-required input {
+  box-sizing: border-box; width: 100%; border-radius: 6px; padding: 14px; font: 600 16px/1.45 system-ui;
+}
+#computer-required button { background: #203b30; color: #fff; border: 0; cursor: pointer; }
+#computer-required input { margin: 12px 0 0; color: inherit; background: #fff; border: 1px solid #74877c; }
+#computer-required [role=status] { margin-top: 7px; min-height: 22px; font-size: 14px; }
+#computer-required footer { display: flex; gap: 24px; justify-content: start; margin: 0; border-top: 1px solid #c5c8bc; padding: 8px 0 0; }
+#computer-required footer a { color: #3c5043; font: 14px/44px system-ui; text-decoration: underline; text-underline-offset: 3px; }
+#computer-required :focus-visible { outline: 3px solid #a44822; outline-offset: 3px; }
+@media (max-height: 510px) { #computer-required .gw-desk { display: none; } }
+@media (max-height: 720px) {
+  #computer-required { padding-block: 16px 8px; gap: 14px; }
+  #computer-required .gw-desk { max-height: 134px; margin-bottom: 12px; }
+  #computer-required p { margin: 12px 0; }
+}

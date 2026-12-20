@@ -1,10 +1,11 @@
 {
   "short_name": "Groundwork",
   "name": "Groundwork Design Studio",
-  "description": "Architectural, structural, and BIM design studio with offline operation, encrypted storage, and engineering workflows.",
+  "description": "Design, measure and review architectural concepts on a desktop or laptop. Sign in to open the studio.",
+  "id": "/",
+  "scope": "/",
   "start_url": "/",
   "display": "standalone",
-  "orientation": "any",
   "theme_color": "#111614",
   "background_color": "#111614",
   "categories": ["productivity", "utilities", "design"],
@@ -12,14 +13,14 @@
     {
       "src": "/logo.svg",
       "type": "image/svg+xml",
-      "sizes": "any",
+      "sizes": "192x192 any",
       "purpose": "any"
     },
     {
       "src": "/logo.png",
       "type": "image/png",
       "sizes": "512x512",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }
