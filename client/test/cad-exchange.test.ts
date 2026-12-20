@@ -387,3 +387,20 @@ test("snapping rejects polygon cutouts, wall voids, and invented 2D bounding-box
   const edge = resolveCadSnap({ x: .7071, y: .01, z: .7071 }, project(circular), { kinds: ["edge"], toleranceM: .01 });
   close(Math.hypot(edge!.point.x, edge!.point.z), 1);
 });
+
+test("DXF visibility excludes hidden objects and annotates both scopes", () => {
+  const design = defaultDesign();
+  design.drafts = [
+    {...createCadObject("wall"),id:"private-hidden-wall",visible:false},
+    {...createCadObject("wall"),id:"shown-wall",x:4},
+  ];
+  const filtered=buildDxf(design,{visibleOnly:true});
+  assert.match(filtered,/Hidden CAD objects omitted/);
+  assert.match(filtered,/shown-wall/);
+  assert.doesNotMatch(filtered,/private-hidden-wall/);
+  const full=buildDxf(design,{visibleOnly:false});
+  assert.match(full,/Hidden CAD objects included/);
+  assert.match(full,/private-hidden-wall/);
+  assert.equal(dxfExportScope(design,{visibleOnly:true}).hiddenCount,1);
+  assert.equal(design.drafts.length,2);
+});
