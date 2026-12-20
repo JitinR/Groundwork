@@ -68,3 +68,15 @@ test("sign-in resumes only a known studio, preserving shared-device mode and the
     assert.equal(studioDestination(target), null);
   }
 });
+
+import { normalizeCode, completeCode } from "../src/lib/oneTimeCode.ts";
+
+test("formatted codes retain all six digits, including leading zeros", () => {
+  for (const raw of ["012345", " 012345 ", "012 345", "012-345", "012\u2011345", "012\u202f345"]) {
+    assert.equal(normalizeCode(raw), "012345");
+    assert.ok(completeCode(normalizeCode(raw)));
+  }
+  for (const raw of ["", "01234", "012-3456", "a012345", "012.345", "012345 678901"]) {
+    assert.equal(completeCode(normalizeCode(raw)), false);
+  }
+});

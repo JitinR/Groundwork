@@ -1,3 +1,5 @@
+import { OneTimeCode } from "../components/OneTimeCode";
+import { completeCode } from "../lib/oneTimeCode";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../auth";
@@ -120,7 +122,7 @@ export function Signup() {
     setVerifyBusy(true);
     setVerifyError("");
     try {
-      const res = await verifyEmail(emailRef.current, code.trim());
+      const res = await verifyEmail(emailRef.current, code);
       await refresh({ afterSignIn: true });
       toast.push({
         title: "Email verified",
@@ -168,17 +170,8 @@ export function Signup() {
               {deliveryFailed ? "We couldn't send a verification code to " : devHint ? "Use the local development code to verify " : "We sent a 6-digit code to "}
               <span className="text-emerald-300">{emailRef.current}</span>.
             </p>
-            <form className="mt-6 space-y-4" onSubmit={event => { event.preventDefault(); if (code.length === 6 && !verifyBusy) void verify(); }}>
-              <Input
-                label="6-digit code"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                placeholder="000000"
-                value={code}
-                maxLength={6}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                autoFocus
-              />
+            <form className="mt-6 space-y-4" onSubmit={event => { event.preventDefault(); if (completeCode(code) && !verifyBusy && !resendBusy) void verify(); }}>
+              <OneTimeCode autoFocus value={code} onChange={setCode} />
               {devHint && (
                 <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
                   Local development only — no email was sent. Code: <span className="font-mono font-bold">{devHint}</span>
@@ -190,7 +183,7 @@ export function Signup() {
                 </p>
               )}
               {verifyError && <p role="alert" className="text-sm text-rose-400">{verifyError}</p>}
-              <Button type="submit" loading={verifyBusy} className="w-full" size="lg" disabled={code.length < 6}>
+              <Button type="submit" loading={verifyBusy} className="w-full" size="lg" disabled={!completeCode(code) || resendBusy}>
                 Verify & continue
               </Button>
               <div className="flex items-center justify-between text-sm">

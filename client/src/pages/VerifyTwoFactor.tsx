@@ -1,7 +1,9 @@
+import { OneTimeCode } from "../components/OneTimeCode";
+import { completeCode } from "../lib/oneTimeCode";
 import { useState, type FormEvent } from "react";
 import { useAuth } from "../auth";
 import { verifyTwoFactor } from "../api";
-import { Button, Card, Input } from "../components/ui";
+import { Button, Card } from "../components/ui";
 import { AuthShell } from "./AuthShell";
 
 export function VerifyTwoFactor() {
@@ -12,6 +14,7 @@ export function VerifyTwoFactor() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!completeCode(code) || loading) return;
     setError("");
     setLoading(true);
     try {
@@ -38,19 +41,9 @@ export function VerifyTwoFactor() {
             Enter the 6-digit code from your authenticator app to complete sign in.
           </p>
           <form onSubmit={submit} className="mt-6 space-y-4">
-            <Input
-              label="Authenticator code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              placeholder="000000"
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/[^\d]/g, ""))}
-              required
-              className="text-center text-xl tracking-[0.5em]"
-            />
+            <OneTimeCode label="Authenticator code" className="text-center text-xl tracking-[0.5em]" value={code} onChange={setCode} />
             {error && <p role="alert" className="text-sm text-rose-400">{error}</p>}
-            <Button type="submit" loading={loading} className="w-full" size="lg">
+            <Button type="submit" loading={loading} disabled={!completeCode(code)} className="w-full" size="lg">
               Verify & continue
             </Button>
           </form>

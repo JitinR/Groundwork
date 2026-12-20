@@ -1,3 +1,5 @@
+import { OneTimeCode } from "../components/OneTimeCode";
+import { completeCode } from "../lib/oneTimeCode";
 import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
@@ -83,10 +85,11 @@ export function Login() {
 
   const submitOtp = async (e: FormEvent) => {
     e.preventDefault();
+    if (!completeCode(code) || loading || sendingCode) return;
     setError("");
     setLoading(true);
     try {
-      const res = await loginWithOtp(identifier.trim(), code.trim().replace(/\D/g, ""));
+      const res = await loginWithOtp(identifier.trim(), code);
       await finishLogin(res.needsTwoFactor);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in");
@@ -194,7 +197,7 @@ export function Login() {
                   label="Email or username"
                   type="text"
                   value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
+                  readOnly
                   className="max-w-xs"
                 />
                 <button
@@ -205,19 +208,9 @@ export function Login() {
                   Change
                 </button>
               </div>
-              <Input
-                label="6-digit code"
-                autoFocus
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                placeholder="000000"
-                maxLength={6}
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-                required
-              />
+              <OneTimeCode autoFocus value={code} onChange={setCode} />
               {error && <p role="alert" className="text-sm text-rose-400">{error}</p>}
-              <Button type="submit" loading={loading} className="w-full" size="lg">
+              <Button type="submit" loading={loading} disabled={!completeCode(code) || sendingCode} className="w-full" size="lg">
                 Sign in with code
               </Button>
               <div className="text-center text-sm text-slate-400">
